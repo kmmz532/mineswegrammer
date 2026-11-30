@@ -10,10 +10,6 @@ h1 {
     font-size: 20px;
     margin: 0
 }
-header span, .muted {
-    color: #666;
-    font-size: 12px
-}
 main {
     display: grid;
     grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
@@ -70,7 +66,6 @@ main {
     grid-template-columns: repeat(10, minmax(22px, 1fr));
     gap: 2px;
     max-width: 500px;
-    margin: auto
 }
 .cell {
     aspect-ratio: 1;
