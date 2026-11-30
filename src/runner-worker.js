@@ -15,6 +15,7 @@ self.onmessage = async (event) => {
 #define YOKO 10
 #define NUMB 5
 #define NOP 11
+#define NOBOMB 0
 #define BOMB 99
 #endif
 int main(void) {
