@@ -1,5 +1,5 @@
 import './style.css';
-import sampleSource from './sample.c?raw';
+import sampleSource from '../sample/sample.c?raw';
 import { parseOutput, parseLine, CELLS, SIZE, NUMB } from './output-parser.js';
 
 const TIMEOUT_MS = 120000;
@@ -7,13 +7,10 @@ const MAX_GAMES = 10000;
 const SOURCE_KEY = 'mineswegrammer:source';
 const LANGUAGE_KEY = 'mineswegrammer:language';
 const SPEED_KEY = 'mineswegrammer:speed';
+const TIMEOUT_MESSAGE = `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。無限ループや、範囲外、開封済みの座標を返し続けていないかを確認してください。`;
 
 const $ = id => document.getElementById(id);
-let compiler;
-let runner;
-let job = 0;
-let executionTimer = null;
-let compileOutput = '';
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /* localStorage が使えない環境（プライベートモード等）でも動作を継続する */
 function readStorage(key) {
@@ -24,6 +21,7 @@ function readStorage(key) {
     }
 }
 
+/* value が null の場合は保存値を削除する */
 function writeStorage(key, value) {
     try {
         if (value === null) {
@@ -33,6 +31,55 @@ function writeStorage(key, value) {
         localStorage.setItem(key, value);
     } catch { /* 保存できなくても動作は継続する */ }
 }
+
+/*
+ * select の値を保存値で復元し、変更時に保存する。
+ * 保存値が選択肢にない場合、select の値は空になるため fallback に戻す。
+ */
+function bindSelect(select, key, fallback) {
+    select.value = readStorage(key) || fallback;
+    if (!select.value) select.value = fallback;
+    select.addEventListener('change', () => writeStorage(key, select.value));
+}
+
+const emptyCells = () => Array(CELLS).fill('-');
+
+/* cells は本体の printpanel と同じ表記（B = 地雷、- = 未開封、数字 = 開封済み）。last は直前に開いたマス。 */
+function drawBoard(cells, last = null) {
+    const fragment = document.createDocumentFragment();
+    cells.forEach((v, index) => {
+        const isLast = last && last.x === Math.floor(index / SIZE) && last.y === index % SIZE;
+        const cell = document.createElement('div');
+        cell.className = 'cell' + (v !== '-' ? ' open' : '') + (isLast ? ' current' : '') + (/^[1-3]$/.test(v) ? ' n' + v : '');
+        if (v === 'B') {
+            cell.textContent = '✹';
+            cell.classList.add('bomb');
+        } else {
+            cell.textContent = v === '-' ? '·' : v;
+        }
+        fragment.append(cell);
+    });
+    $('board').replaceChildren(fragment);
+}
+
+/* 盤面上部の「ターン」「開いたマス」「状態」を更新する。省略した項目は変更しない。 */
+function showStats({ turn, opened, state }) {
+    if (turn !== undefined) $('turn').textContent = turn;
+    if (opened !== undefined) $('opened').textContent = opened;
+    if (state !== undefined) $('state').textContent = state;
+}
+
+function showLog(text) {
+    $('log').textContent = text;
+    $('log').scrollTop = $('log').scrollHeight;
+}
+
+let compiler;
+let runner;
+/* 実行のたびに増やす番号。古い実行の結果や再生は、この番号と一致しなければ破棄する。 */
+let job = 0;
+let executionTimer = null;
+let compileOutput = '';
 
 /*
  * Workerにメッセージとエラーの処理を設定する。
@@ -67,30 +114,13 @@ function restartRunner() {
     createRunner();
 }
 
+/* 実行を終え、実行ボタンを押せる状態に戻す。 */
 function finish(state, log) {
     clearTimeout(executionTimer);
     executionTimer = null;
     $('run').disabled = false;
-    $('state').textContent = state;
+    showStats({ state });
     $('log').textContent = log;
-}
-
-/* cells は本体の printpanel と同じ表記（B = 地雷、- = 未開封、数字 = 開封済み）。 */
-function draw(cells, last) {
-    const fragment = document.createDocumentFragment();
-    cells.forEach((v, index) => {
-        const isLast = last && last.x === Math.floor(index / SIZE) && last.y === index % SIZE;
-        const cell = document.createElement('div');
-        cell.className = 'cell' + (v !== '-' ? ' open' : '') + (isLast ? ' current' : '') + (/^[1-3]$/.test(v) ? ' n' + v : '');
-        if (v === 'B') {
-            cell.textContent = '✹';
-            cell.classList.add('bomb');
-        } else {
-            cell.textContent = v === '-' ? '·' : v;
-        }
-        fragment.append(cell);
-    });
-    $('board').replaceChildren(fragment);
 }
 
 function readGames() {
@@ -103,7 +133,7 @@ function run() {
     const id = ++job;
     $('run').disabled = true;
     clearTimeout(executionTimer);
-    $('state').textContent = 'コンパイル中';
+    showStats({ state: 'コンパイル中' });
     $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
     compiler.postMessage({ jobId: id, source: $('source').value, language: $('language').value });
 }
@@ -114,53 +144,45 @@ function receiveCompiled({ data }) {
     if (data.type === 'error') return finish('実行エラー', data.output);
 
     compileOutput = data.compileOutput;
-    $('state').textContent = '実行中';
+    showStats({ state: '実行中' });
     executionTimer = setTimeout(() => {
         restartRunner();
-        finish('タイムアウト', `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。無限ループや、範囲外、開封済みの座標を返し続けていないかを確認してください。`);
+        finish('タイムアウト', TIMEOUT_MESSAGE);
     }, TIMEOUT_MS);
     runner.postMessage({ jobId: data.jobId, module: data.module, games: readGames() });
 }
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-function showLog(text) {
-    $('log').textContent = text;
-    $('log').scrollTop = $('log').scrollHeight;
-}
-
 /*
- * 出力を1行ずつ表示し、1手（複数回実行では1ゲーム）ごとに delay ミリ秒待つ。
+ * 出力を1行ずつ表示し、マスを1つ開くごと（複数回実行では1ゲームごと）に delay ミリ秒待つ。
+ * finalCells は最終盤面で、開いたマスの数字はここから取る。
  * 再生中に再度実行された場合は中断して false を返す。
  */
 async function replay(id, output, finalCells, delay) {
     const shown = [];
-    const cells = Array(CELLS).fill('-');
+    const cells = emptyCells();
     let opened = 0, games = 0, success = 0, total = 0;
-    draw(cells, null);
-    $('turn').textContent = 0;
-    $('opened').textContent = 0;
+    drawBoard(cells);
+    showStats({ turn: 0, opened: 0 });
+
     for (const line of output.trimEnd().split(/\r?\n/)) {
         if (id !== job) return false;
         shown.push(line);
         const parsed = parseLine(line);
+        /* 待機するのは1手または1ゲームの行だけ。それ以外の行は次の待機時にまとめて表示する */
         if (parsed?.type !== 'move' && parsed?.type !== 'game') continue;
 
         if (parsed.type === 'move') {
             const index = parsed.x * SIZE + parsed.y;
             cells[index] = parsed.bomb ? 'B' : finalCells?.[index] ?? '-';
             if (!parsed.bomb) opened++;
-            draw(cells, parsed);
-            $('turn').textContent = parsed.turn;
-            $('opened').textContent = opened;
+            drawBoard(cells, parsed);
+            showStats({ turn: parsed.turn, opened });
         }
         if (parsed.type === 'game') {
             games++;
-            if (parsed.opened === CELLS - NUMB) success++;
             total += parsed.opened;
-            $('turn').textContent = games;
-            $('opened').textContent = (total / games).toFixed(2);
-            $('state').textContent = `再生中 成功 ${success}/${games}`;
+            if (parsed.opened === CELLS - NUMB) success++;
+            showStats({ turn: games, opened: (total / games).toFixed(2), state: `再生中 成功 ${success}/${games}` });
         }
         showLog(shown.join('\n'));
         await sleep(delay);
@@ -168,29 +190,31 @@ async function replay(id, output, finalCells, delay) {
     return id === job;
 }
 
+/* 実行結果から、盤面上部に表示する集計と状態を求める。 */
+function summarize(result, errors) {
+    if (result.success !== null) {
+        return { turn: result.games, opened: result.average ?? '-', state: `成功 ${result.success}/${result.games}` };
+    }
+    const state = errors ? '実行エラー' : result.bomb ? '爆弾' : result.cells ? 'クリア' : '終了';
+    return { turn: result.turns, opened: result.opened, state };
+}
+
 async function receiveResult({ data }) {
     if (data.jobId !== job) return;
     if (data.type === 'error') return finish('実行エラー', data.output);
 
     const result = parseOutput(data.output);
-    const log = [data.output.trimEnd(), data.errors, compileOutput].filter(Boolean).join('\n');
     const delay = Number($('speed').value);
     if (delay > 0) {
         /* 再生中も実行ボタンは押せるようにし、押されたら再生を打ち切る */
         finish('再生中', '');
         if (!await replay(data.jobId, data.output, result.cells, delay)) return;
     }
-    draw(result.cells || Array(CELLS).fill('-'), result.last);
 
-    if (result.success !== null) {
-        $('turn').textContent = result.games;
-        $('opened').textContent = result.average ?? '-';
-        return finish(`成功 ${result.success}/${result.games}`, log);
-    }
-    $('turn').textContent = result.turns;
-    $('opened').textContent = result.opened;
-    const state = data.errors ? '実行エラー' : result.bomb ? '爆弾' : result.cells ? 'クリア' : '終了';
-    finish(state, log);
+    const { turn, opened, state } = summarize(result, data.errors);
+    drawBoard(result.cells || emptyCells(), result.last);
+    showStats({ turn, opened });
+    finish(state, [data.output.trimEnd(), data.errors, compileOutput].filter(Boolean).join('\n'));
 }
 
 /* 初期コードのままなら保存しない。リポジトリで sample.c を更新したとき、未編集の利用者には新しい内容を表示するため。 */
@@ -199,21 +223,7 @@ function saveSource() {
     writeStorage(SOURCE_KEY, source === sampleSource ? null : source);
 }
 
-createCompiler();
-createRunner();
-$('source').value = readStorage(SOURCE_KEY) || sampleSource;
-/* 保存値が選択肢にない場合、select の値は空になるため既定の C に戻す */
-$('language').value = readStorage(LANGUAGE_KEY) || 'c';
-if (!$('language').value) $('language').value = 'c';
-$('speed').value = readStorage(SPEED_KEY) || '0';
-if (!$('speed').value) $('speed').value = '0';
-draw(Array(CELLS).fill('-'), null);
-
-$('run').addEventListener('click', run);
-$('source').addEventListener('input', saveSource);
-$('language').addEventListener('change', () => writeStorage(LANGUAGE_KEY, $('language').value));
-$('speed').addEventListener('change', () => writeStorage(SPEED_KEY, $('speed').value));
-$('source').addEventListener('keydown', event => {
+function handleEditorKeys(event) {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
         if (!$('run').disabled) run();
@@ -224,4 +234,15 @@ $('source').addEventListener('keydown', event => {
         $('source').setRangeText('    ', $('source').selectionStart, $('source').selectionEnd, 'end');
         saveSource();
     }
-});
+}
+
+createCompiler();
+createRunner();
+$('source').value = readStorage(SOURCE_KEY) || sampleSource;
+bindSelect($('language'), LANGUAGE_KEY, 'c');
+bindSelect($('speed'), SPEED_KEY, '0');
+drawBoard(emptyCells());
+
+$('run').addEventListener('click', run);
+$('source').addEventListener('input', saveSource);
+$('source').addEventListener('keydown', handleEditorKeys);
