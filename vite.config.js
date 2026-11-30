@@ -2,7 +2,7 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-    base: '/mineswegrammer/'
+    base: '/mineswegrammer/',
     optimizeDeps: {
         exclude: ['browsercc']
     },
