@@ -83,7 +83,7 @@ int main(void) {
 }
 `;
     const result = await compile({
-      source: source + '\\n' + harness,
+      source: source + '\n' + harness,
       fileName: 'main.c',
       flags: ['-std=c++17', '-O2'],
       extraFiles: { 'mine.h': mineHeader }
