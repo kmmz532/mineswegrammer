@@ -25,11 +25,11 @@ int count_around(int board[TATE][YOKO], int i, int j, int value) {
     return n;
 }
 
-void panelopen(int panel[TATE][YOKO], int *x, int *y, int turn) {
+void panelopen(int panel[TATE][YOKO], int *x, int *y, int init) {
     int mine[TATE][YOKO] = {{0}};
     int changed;
 
-    (void)turn;
+    (void)init;
 
     /* 地雷が確定するまで推論を繰り返す。 */
     do {
