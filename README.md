@@ -1,17 +1,15 @@
 # Mine Swegrammer
-Clang/LLVMをWebAssemblyで実行する browsercc を使用します。初回はコンパイラ一式（数十MB）の読み込みが発生します。
-ユーザーのC/C++を browsercc (Clang/LLVM WebAssembly build) でコンパイルし、WASI上で実行するViteプロジェクトです。
+記述したC/C++コードを、browsercc（Clang/LLVMのWebAssemblyビルド）でブラウザ上でコンパイルし、WASI上で実行するViteプロジェクトである。
 
 ## 起動
-
-Node.js 18以降を用意し、このフォルダで:
+Node.js 18以降を用意し、このディレクトリで次を実行する。
 
 ```sh
 npm install
 npm run dev
 ```
 
-表示された localhost URL をブラウザで開いてください。`file://` で index.html を直接開く方式ではありません。
+表示された localhost の URL をブラウザで開く。`file://` で `index.html` を直接開く方式には対応しない。
 
 本番ビルド:
 
@@ -20,13 +18,21 @@ npm run build
 npm run preview
 ```
 
-初回はClang/LLDとsysrootを含む大きなWASM（非圧縮合計約95MB）がダウンロードされる。
+初回はClang/LLDとsysrootを含むWASM（非圧縮で合計約95 MB）をダウンロードする。
 
 ## 構成
-- `src/main.js`: 画面・ゲーム結果表示
-- `src/runner-worker.js`: browserccによるCコンパイルとWASI実行
-- `mine.h`: コンパイル時に仮想ファイルとして供給
+- `src/main.js`: 画面の制御と実行結果の表示
+- `src/runner-worker.js`: browsercc によるコンパイルとWASI実行（Web Worker）
+- `src/harness.c`: ゲーム本体の `main()`。ユーザーコードの後ろに連結する
+- `src/sample.c`: エディタの初期コード
+- `mine.h`: コンパイル時に仮想ファイルとして供給するヘッダ
 
-実装コードは `panelopen()` と必要な補助関数を定義してください。ゲーム側の `main()` は実行ハーネスが追加するため、ユーザーコード側には書かないでください。
+## ユーザーコードの規約
+`panelopen()` と必要な補助関数を定義する。`main()` はハーネスが提供するため、ユーザーコードには記述しない。
 
-`panelopen(int panel[TATE][YOKO], int *x, int *y, int init)` の第4引数は初期化フラグです。初回の呼び出しだけ `1`、2回目以降は `0` が渡されます。ターン番号ではありません。
+`panelopen(int panel[TATE][YOKO], int *x, int *y, int init)` の第4引数は初期化フラグである。初回の呼び出しだけ `1`、2回目以降は `0` が渡される。ターン番号ではない。
+
+## 操作
+- `Ctrl+Enter`（macOS は `Cmd+Enter`）: コンパイルして実行
+- `Tab`: インデントを挿入
+- 編集中のコードはブラウザに自動保存する。初期コードに戻すには、ブラウザのサイトデータを削除する。
