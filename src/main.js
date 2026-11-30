@@ -30,13 +30,11 @@ function draw(values, last, bomb) {
 function run() {
     const id = ++job;
     $('run').disabled = true;
-    $('reset').disabled = true;
     clearTimeout(executionTimer);
     executionTimer = setTimeout(() => {
         worker.terminate();
         createWorker();
         $('run').disabled = false;
-        $('reset').disabled = false;
         $('state').textContent = 'タイムアウト';
         $('log').textContent = '実行が30秒を超えたため停止しました。while(1) などの無限ループを確認してください。';
     }, 30000);
@@ -54,7 +52,6 @@ function receive({
     clearTimeout(executionTimer);
     if (data.jobId !== job) return;
     $('run').disabled = false;
-    $('reset').disabled = false;
     if (data.type === 'compile-error') {
         $('state').textContent = 'コンパイルエラー';
         $('log').textContent = data.output;
@@ -95,4 +92,3 @@ function receive({
     $('log').textContent = moves.join('\n') + (data.errors ? '\n' + data.errors : '') + (data.compileOutput ? '\n' + data.compileOutput : '');
 }
 $('run').onclick = run;
-$('reset').onclick = run;
