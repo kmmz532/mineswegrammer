@@ -18,20 +18,32 @@ self.onmessage = async (event) => {
 #define BOMB 99
 #endif
 int main(void) {
-  int real[TATE][YOKO] = {{0}};
-  int panel[TATE][YOKO];
+  /*
+   * 元の実行環境が前提としているメモリ配置を再現する。
+   * 1本のint配列の前半を実マップ、後半をpanelにすることで、
+   * (int *)panel - TATE * YOKO が同じ配列内の実マップ先頭を指す。
+   */
+  int memory[2 * TATE * YOKO];
+  int *real = memory;
+  int (*panel)[YOKO] = (int (*)[YOKO])(memory + TATE * YOKO);
   int n = 0;
+
+  for (int i = 0; i < TATE * YOKO; i++) {
+    real[i] = NOBOMB;
+    ((int *)panel)[i] = NOP;
+  }
+
   srand((unsigned)time(NULL));
   while (n < NUMB) {
     int a = rand() % TATE, b = rand() % YOKO;
-    if (real[a][b] != BOMB) { real[a][b] = BOMB; n++; }
+    int index = a * YOKO + b;
+    if (real[index] != BOMB) { real[index] = BOMB; n++; }
   }
-  for (int i=0;i<TATE;i++) for (int j=0;j<YOKO;j++) panel[i][j]=NOP;
 
   int opened=0, ended=0, lastx=-1, lasty=-1;
   for (int turn=1; turn<=TATE*YOKO-NUMB; turn++) {
     int x=-1,y=-1;
-    /* panelopen() の第4引数はターン数ではなく、初回呼び出しかどうかを示すフラグ。 */
+    /* 第4引数は初回呼び出しフラグ。 */
     panelopen(panel,&x,&y,turn==1);
     if (x<0||x>=TATE||y<0||y>=YOKO) {
       printf("ERROR invalid-coordinate %d %d\\n",x,y);
@@ -44,14 +56,15 @@ int main(void) {
       break;
     }
 
-    /* マインスイーパーの一般的な仕様に合わせ、初手だけは必ず安全にする。 */
-    if (turn==1 && real[x][y]==BOMB) {
-      real[x][y]=0;
+    /* 初手安全ルール。map側の爆弾情報も同時に更新する。 */
+    if (turn==1 && real[x * YOKO + y]==BOMB) {
+      real[x * YOKO + y]=NOBOMB;
       int moved=0;
       for (int i=0;i<TATE && !moved;i++) {
         for (int j=0;j<YOKO;j++) {
-          if (real[i][j]!=BOMB && (i!=x || j!=y)) {
-            real[i][j]=BOMB;
+          int index=i * YOKO + j;
+          if (real[index]!=BOMB && (i!=x || j!=y)) {
+            real[index]=BOMB;
             moved=1;
             break;
           }
@@ -60,7 +73,7 @@ int main(void) {
     }
 
     lastx=x; lasty=y;
-    if (real[x][y]==BOMB) {
+    if (real[x * YOKO + y]==BOMB) {
       printf("MOVE %d %d %d BOMB\\n",turn,x,y);
       ended=2;
       break;
@@ -68,7 +81,7 @@ int main(void) {
     int count=0;
     for(int dx=-1;dx<=1;dx++) for(int dy=-1;dy<=1;dy++) {
       int a=x+dx,b=y+dy;
-      if(a>=0&&a<TATE&&b>=0&&b<YOKO&&real[a][b]==BOMB)count++;
+      if(a>=0&&a<TATE&&b>=0&&b<YOKO&&real[a * YOKO + b]==BOMB)count++;
     }
     panel[x][y]=count;
     opened++;
