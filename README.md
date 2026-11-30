@@ -1,24 +1,26 @@
 # Mine Swegrammer
 記述したC/C++コードを、browsercc（Clang/LLVMのWebAssemblyビルド）でブラウザ上でコンパイルし、WASI上で実行するViteプロジェクトである。
 
+<img width="1385" height="839" alt="image" src="https://github.com/user-attachments/assets/ac0e9d0c-efc5-4d03-9ab3-1c72c3957855" />
+
 ## 起動
-Node.js 18以降を用意し、このディレクトリで次を実行する。
+Node.js 18以降を用意し、このディレクトリで次を実行する
 
 ```sh
 npm install
 npm run dev
 ```
 
-表示された localhost の URL をブラウザで開く。`file://` で `index.html` を直接開く方式には対応しない。
+表示された localhost の URL をブラウザで開く
 
-本番ビルド:
+本番ビルドは次を実行する。
 
 ```sh
 npm run build
 npm run preview
 ```
 
-初回はClang/LLDとsysrootを含むWASM（非圧縮で合計約95 MB）をダウンロードする。
+初回はClang/LLDとsysrootを含むWASM（非圧縮で合計約95 MB）をダウンロードする
 
 ## 構成
 - `src/main.js`: 画面の制御と実行結果の表示
@@ -29,9 +31,9 @@ npm run preview
 - `mine.h`: コンパイル時に仮想ファイルとして供給するヘッダ
 
 ## ユーザーコードの規約
-`panelopen()` と必要な補助関数を定義する。`main()` はハーネスが提供するため、ユーザーコードには記述しない。
+`panelopen()` と必要な補助関数を定義する。`main()` はハーネスが提供するため、ユーザーコードには記述しない
 
-`panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu)` の第4引数はターン番号である。範囲外または開封済みの座標を返した場合はエラーにならず、同じターン番号で再度呼び出される。
+`panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu)` の第4引数はターン番号である。範囲外または開封済みの座標を返した場合はエラーにならず、同じターン番号で再度呼び出される
 
 ## 操作
 - 言語: C（`-std=gnu17`、既定）と C++（`-std=c++17`）を選択する。C は本体の実行環境（gcc）に合わせている
@@ -40,5 +42,5 @@ npm run preview
 - 実行回数: 1回のときは盤面とログを表示する。2回以上のときは成功回数と平均開示数を表示する（100回版・1万回版に相当）。上限は10000回
 - `Ctrl+Enter`（macOS は `Cmd+Enter`）: コンパイルして実行
 - `Tab`: インデントを挿入
-- コードと盤面の間の区切り線: ドラッグまたは左右キーで盤面側の幅を変更する（既定500 px）。幅はブラウザに保存する
-- 編集中のコードはブラウザに自動保存する。初期コードに戻すには、ブラウザのサイトデータを削除する。
+- コードと盤面の間の区切り線: ドラッグまたは左右キーで盤面側の幅を変更する（既定500 px）、幅はブラウザに保存する
+- 編集中のコードはブラウザに自動保存する。初期コードに戻すには、ブラウザのサイトデータを削除する
