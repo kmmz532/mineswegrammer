@@ -38,8 +38,8 @@ function run() {
         $('run').disabled = false;
         $('reset').disabled = false;
         $('state').textContent = 'タイムアウト';
-        $('log').textContent = '実行が10秒を超えたため停止しました。while(1) などの無限ループを確認してください。';
-    }, 10000);
+        $('log').textContent = '実行が30秒を超えたため停止しました。while(1) などの無限ループを確認してください。';
+    }, 30000);
     $('state').textContent = 'コンパイル中';
     $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
     worker.postMessage({
