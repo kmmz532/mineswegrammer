@@ -20,26 +20,20 @@ int count_around(int board[TATE][YOKO], int i, int j, int value) {
     int n = 0;
     for (int dx = -1; dx <= 1; dx++)
         for (int dy = -1; dy <= 1; dy++)
-            if ((dx != 0 || dy != 0) &&
-                inside(i + dx, j + dy) &&
+            if ((dx != 0 || dy != 0) && inside(i + dx, j + dy) &&
                 board[i + dx][j + dy] == value) n++;
     return n;
 }
 
-/*
- * panel: 11 = 未開封、0〜8 = 開封済みの数字
- * 既知の地雷は panel を変更せず、mine 配列内で管理する。
- */
 void panelopen(int panel[TATE][YOKO], int *x, int *y, int turn) {
     int mine[TATE][YOKO] = {{0}};
-    int changed = TRUE;
+    int changed;
 
     (void)turn;
 
-    /* 地雷確定の推論を、これ以上新しい地雷が見つからなくなるまで繰り返す。 */
-    while (changed) {
+    /* 地雷が確定するまで推論を繰り返す。 */
+    do {
         changed = FALSE;
-
         for (int i = 0; i < TATE; i++) {
             for (int j = 0; j < YOKO; j++) {
                 if (panel[i][j] < 1 || panel[i][j] > 8) continue;
@@ -47,16 +41,13 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int turn) {
                 int known = count_around(mine, i, j, TRUE);
                 int unknown = count_around(panel, i, j, NOP);
                 int remaining = panel[i][j] - known;
-
-                /* 矛盾した情報から新しい推論を作らない。 */
                 if (remaining < 0 || remaining > unknown || unknown == 0) continue;
 
-                /* 残りの地雷数と未開封数が一致すれば、全て地雷。 */
                 if (remaining == unknown) {
                     for (int dx = -1; dx <= 1; dx++) {
                         for (int dy = -1; dy <= 1; dy++) {
                             int ni = i + dx, nj = j + dy;
-                            if ((dx != 0 || dy != 0) && inside(ni, nj) &&
+                            if ((dx || dy) && inside(ni, nj) &&
                                 panel[ni][nj] == NOP && !mine[ni][nj]) {
                                 mine[ni][nj] = TRUE;
                                 changed = TRUE;
@@ -66,18 +57,17 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int turn) {
                 }
             }
         }
-    }
+    } while (changed);
 
-    /* 周囲の地雷数が数字と一致するマスから、安全な未開封マスを探す。 */
+    /* 確定した地雷数が数字と一致するマスの隣は安全。 */
     for (int i = 0; i < TATE; i++) {
         for (int j = 0; j < YOKO; j++) {
             if (panel[i][j] < 0 || panel[i][j] > 8) continue;
             if (count_around(mine, i, j, TRUE) != panel[i][j]) continue;
-
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
                     int ni = i + dx, nj = j + dy;
-                    if ((dx != 0 || dy != 0) && inside(ni, nj) &&
+                    if ((dx || dy) && inside(ni, nj) &&
                         panel[ni][nj] == NOP && !mine[ni][nj]) {
                         *x = ni;
                         *y = nj;
@@ -88,23 +78,21 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int turn) {
         }
     }
 
-    /* 確実な安全マスがない場合のみ、地雷と推定したマスを除いて推測する。 */
+    /* 安全と断定できない場合だけ、地雷候補を除外して推測する。 */
     int candidates[TATE * YOKO];
-    int candidate_count = 0;
-    for (int i = 0; i < TATE; i++) {
-        for (int j = 0; j < YOKO; j++) {
+    int count = 0;
+    for (int i = 0; i < TATE; i++)
+        for (int j = 0; j < YOKO; j++)
             if (panel[i][j] == NOP && !mine[i][j])
-                candidates[candidate_count++] = i * YOKO + j;
-        }
-    }
+                candidates[count++] = i * YOKO + j;
 
-    if (candidate_count == 0) {
+    if (count == 0) {
         *x = -1;
         *y = -1;
         return;
     }
 
-    int selected = candidates[rand() % candidate_count];
+    int selected = candidates[rand() % count];
     *x = selected / YOKO;
     *y = selected % YOKO;
 }</textarea>
@@ -114,7 +102,7 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int turn) {
 <section class="card">
  <div class="cardhead"><h2>盤面</h2></div>
  <div class="gamebody"><div class="stats"><span>ターン：<b id="turn">0</b></span><span>開いたマス：<b id="opened">0</b></span><span>状態：<b id="state">待機中</b></span></div><div id="board" class="board"></div><pre id="log" class="log">実行ログがここに表示されます。</pre></div>
- <div class="status">11 = 未開封、0〜8 = 開封済み、✹ = 爆弾。攻略関数には実際の爆弾位置は渡しません。推論できない場合のみ推測します。</div>
+ <div class="status">11 = 未開封、0〜8 = 開封済み、✹ = 爆弾。攻略関数には実際の爆弾位置は渡しません。</div>
 </section>
 </main>
 <script type="module" src="/src/main.js"></script>
