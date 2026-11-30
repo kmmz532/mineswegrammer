@@ -52,6 +52,9 @@ main {
 .gamebody {
     padding: 10px
 }
+input[type="number"] {
+  width: 70px;
+}
 .stats {
     display: flex;
     gap: 16px;
@@ -64,7 +67,6 @@ main {
 .board {
     display: grid;
     grid-template-columns: repeat(10, minmax(22px, 1fr));
-    gap: 2px;
     max-width: 500px;
 }
 .cell {

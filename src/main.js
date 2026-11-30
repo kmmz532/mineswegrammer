@@ -1,6 +1,11 @@
 import './style.css';
 import sampleSource from '../sample/sample.c?raw';
 import { parseOutput, parseLine, CELLS, SIZE, NUMB } from './output-parser.js';
+import { EditorView, basicSetup } from 'codemirror';
+import { keymap } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
+import { indentUnit } from '@codemirror/language';
+import { cpp } from '@codemirror/lang-cpp';
 
 const TIMEOUT_MS = 120000;
 const MAX_GAMES = 10000;
@@ -135,7 +140,7 @@ function run() {
     clearTimeout(executionTimer);
     showStats({ state: 'コンパイル中' });
     $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
-    compiler.postMessage({ jobId: id, source: $('source').value, language: $('language').value });
+    compiler.postMessage({ jobId: id, source: getSource(), language: $('language').value });
 }
 
 function receiveCompiled({ data }) {
@@ -219,30 +224,43 @@ async function receiveResult({ data }) {
 
 /* 初期コードのままなら保存しない。リポジトリで sample.c を更新したとき、未編集の利用者には新しい内容を表示するため。 */
 function saveSource() {
-    const source = $('source').value;
+    const source = getSource();
     writeStorage(SOURCE_KEY, source === sampleSource ? null : source);
 }
 
-function handleEditorKeys(event) {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-        event.preventDefault();
-        if (!$('run').disabled) run();
-        return;
-    }
-    if (event.key === 'Tab' && !event.shiftKey) {
-        event.preventDefault();
-        $('source').setRangeText('    ', $('source').selectionStart, $('source').selectionEnd, 'end');
-        saveSource();
-    }
+/*
+ * C/C++ のシンタックスハイライト付きエディタ（CodeMirror）。
+ * 枠・高さ・フォントは style.css の #source に従い、エディタはその中いっぱいに広げる。
+ */
+const editor = new EditorView({
+    parent: $('source'),
+    doc: readStorage(SOURCE_KEY) || sampleSource,
+    extensions: [
+        keymap.of([
+            { key: 'Mod-Enter', run: () => { if (!$('run').disabled) run(); return true; } },
+            indentWithTab
+        ]),
+        basicSetup,
+        cpp(),
+        indentUnit.of('    '),
+        EditorView.updateListener.of(update => { if (update.docChanged) saveSource(); }),
+        EditorView.theme({
+            '&': { height: '100%', fontSize: 'inherit' },
+            '.cm-scroller': { fontFamily: 'inherit', lineHeight: 'inherit' }
+        })
+    ]
+});
+/* #source の resize: vertical を有効にするため、はみ出しを隠す */
+$('source').style.overflow = 'hidden';
+
+function getSource() {
+    return editor.state.doc.toString();
 }
 
 createCompiler();
 createRunner();
-$('source').value = readStorage(SOURCE_KEY) || sampleSource;
 bindSelect($('language'), LANGUAGE_KEY, 'c');
 bindSelect($('speed'), SPEED_KEY, '0');
 drawBoard(emptyCells());
 
 $('run').addEventListener('click', run);
-$('source').addEventListener('input', saveSource);
-$('source').addEventListener('keydown', handleEditorKeys);
