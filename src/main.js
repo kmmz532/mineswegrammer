@@ -88,6 +88,12 @@ let runner;
 let job = 0;
 let executionTimer = null;
 let compileOutput = '';
+/* 実行中（コンパイル後）かどうか。実行中は実行ボタンが「停止」になる */
+let running = false;
+/* 所要時間の計測用 */
+let compileStartedAt = 0;
+let runStartedAt = 0;
+let compileSeconds = 0;
 
 /*
  * Workerにメッセージとエラーの処理を設定する。
@@ -122,14 +128,30 @@ function restartRunner() {
     createRunner();
 }
 
+/* 実行ボタンの表示を切り替える。実行中は「停止」として押せるようにする */
+function setRunning(value) {
+    running = value;
+    $('run').textContent = value ? '停止' : 'コンパイルして実行';
+}
+
 /* 実行を終え、実行ボタンを押せる状態に戻す。 */
 function finish(state, log) {
     clearTimeout(executionTimer);
     executionTimer = null;
+    setRunning(false);
     $('run').disabled = false;
     showStats({ state });
     $('log').textContent = log;
 }
+
+/* 実行中のプログラムを止める。実行用Workerだけを作り直すので、コンパイラは維持される */
+function stop() {
+    job++;
+    restartRunner();
+    finish('停止', '実行を停止しました。');
+}
+
+const formatSeconds = ms => `${(ms / 1000).toFixed(2)}秒`;
 
 function readGames() {
     const games = Math.trunc(Number($('games').value));
@@ -141,18 +163,28 @@ function run() {
     const id = ++job;
     $('run').disabled = true;
     clearTimeout(executionTimer);
+    compileStartedAt = performance.now();
     showStats({ state: 'コンパイル中' });
     $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
     compiler.postMessage({ jobId: id, source: getSource(), language: $('language').value });
 }
 
 function receiveCompiled({ data }) {
+    /* ページを開いた直後のコンパイラ準備の完了通知 */
+    if (data.type === 'ready') {
+        if ($('state').textContent === 'コンパイラ読込中') showStats({ state: '待機中' });
+        return;
+    }
     if (data.jobId !== job) return;
     if (data.type === 'compile-error') return finish('コンパイルエラー', data.output);
     if (data.type === 'error') return finish('実行エラー', data.output);
 
     compileOutput = data.compileOutput;
+    compileSeconds = performance.now() - compileStartedAt;
+    runStartedAt = performance.now();
     showStats({ state: '実行中' });
+    setRunning(true);
+    $('run').disabled = false;
     executionTimer = setTimeout(() => {
         restartRunner();
         finish('タイムアウト', TIMEOUT_MESSAGE);
@@ -211,6 +243,7 @@ async function receiveResult({ data }) {
     if (data.jobId !== job) return;
     if (data.type === 'error') return finish('実行エラー', data.output);
 
+    const timing = `コンパイル ${formatSeconds(compileSeconds)} / 実行 ${formatSeconds(performance.now() - runStartedAt)}`;
     const result = parseOutput(data.output);
     const delay = Number($('speed').value);
     if (delay > 0) {
@@ -222,7 +255,7 @@ async function receiveResult({ data }) {
     const { turn, opened, state } = summarize(result, data.errors);
     drawBoard(result.cells || emptyCells(), result.last);
     showStats({ turn, opened });
-    finish(state, [data.output.trimEnd(), data.errors, compileOutput].filter(Boolean).join('\n'));
+    finish(state, [data.output.trimEnd(), data.errors, compileOutput, timing].filter(Boolean).join('\n'));
 }
 
 /* 初期コードのままなら保存しない。リポジトリで sample.c を更新したとき、未編集の利用者には新しい内容を表示するため。 */
@@ -240,7 +273,7 @@ const editor = new EditorView({
     doc: readStorage(SOURCE_KEY) || sampleSource,
     extensions: [
         keymap.of([
-            { key: 'Mod-Enter', run: () => { if (!$('run').disabled) run(); return true; } },
+            { key: 'Mod-Enter', run: () => { if (!$('run').disabled && !running) run(); return true; } },
             indentWithTab
         ]),
         basicSetup,
@@ -268,7 +301,9 @@ createRunner();
  */
 function setGameWidth(width) {
     const main = document.querySelector('main');
-    const max = main.clientWidth - MIN_PANE_WIDTH - $('splitter').offsetWidth;
+    /* 3列（コード・区切り線・盤面）の間の隙間2つ分も差し引く */
+    const gaps = parseFloat(getComputedStyle(main).columnGap) * 2;
+    const max = main.clientWidth - MIN_PANE_WIDTH - $('splitter').offsetWidth - gaps;
     const clamped = Math.round(Math.max(MIN_PANE_WIDTH, Math.min(width, max)));
     main.style.setProperty('--game-width', `${clamped}px`);
     return clamped;
@@ -279,6 +314,8 @@ function setUpSplitter() {
     const main = document.querySelector('main');
     const saved = Number(readStorage(GAME_WIDTH_KEY));
     if (saved > 0) setGameWidth(saved);
+    /* ウィンドウを狭めたとき、コード側が下限を下回らないように保存値の範囲で制限し直す */
+    window.addEventListener('resize', () => setGameWidth(Number(readStorage(GAME_WIDTH_KEY)) || 500));
 
     splitter.addEventListener('pointerdown', event => {
         splitter.setPointerCapture(event.pointerId);
@@ -306,4 +343,5 @@ bindSelect($('speed'), SPEED_KEY, '0');
 drawBoard(emptyCells());
 
 setUpSplitter();
-$('run').addEventListener('click', run);
+$('run').addEventListener('click', () => (running ? stop() : run()));
+showStats({ state: 'コンパイラ読込中' });

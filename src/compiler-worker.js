@@ -217,4 +217,7 @@ self.onmessage = ({ data }) => enqueue(async () => {
 });
 
 /* ページを開いた時点でコンパイラ一式を読み込み、ダミーのコンパイルで cc1 の JIT を温めておく */
-enqueue(() => compile(WARMUP_SOURCE, DEFAULT_LANGUAGE).finally(prepareNextTools)).catch(() => {});
+/* 準備が終わったら（失敗しても）画面に知らせる。失敗した場合は最初のコンパイル時に再試行する */
+enqueue(() => compile(WARMUP_SOURCE, DEFAULT_LANGUAGE).finally(prepareNextTools))
+    .catch(() => {})
+    .then(() => self.postMessage({ type: 'ready' }));
