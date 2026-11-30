@@ -1,12 +1,11 @@
 import { compile } from 'browsercc';
 import { WASI, File, OpenFile, ConsoleStdout } from '@bjorn3/browser_wasi_shim';
-
 import mineHeader from '../mine.h?raw';
 
 self.onmessage = async (event) => {
-  const { source, jobId } = event.data;
-  try {
-    const harness = `
+    const { source, jobId } = event.data;
+    try {
+        const harness = `
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -96,28 +95,46 @@ int main(void) {
   return 0;
 }
 `;
-    const result = await compile({
-      source: source + '\n' + harness,
-      fileName: 'main.c',
-      flags: ['-std=c++17', '-O2'],
-      extraFiles: { 'mine.h': mineHeader }
-    });
-    if (!result.module) {
-      self.postMessage({ jobId, type: 'compile-error', output: result.compileOutput || 'コンパイルに失敗しました。' });
-      return;
+        const result = await compile({
+            source: source + '\n' + harness,
+            fileName: 'main.c',
+            flags: ['-std=c++17', '-O2'],
+            extraFiles: {
+                'mine.h': mineHeader
+            }
+        });
+        if (!result.module) {
+            self.postMessage({
+                jobId,
+                type: 'compile-error',
+                output: result.compileOutput || 'コンパイルに失敗しました。'
+            });
+            return;
+        }
+        let stdout = '', stderr = '';
+        const decoder = new TextDecoder();
+        const fds = [
+            new OpenFile(new File(new Uint8Array())),
+            new ConsoleStdout(data => {
+                stdout += decoder.decode(data);
+            }),
+            new ConsoleStdout(data => {
+                stderr += decoder.decode(data);
+            })
+        ];
+        const wasi = new WASI([], [], fds);
+        const instance = await WebAssembly.instantiate(result.module, {
+            wasi_snapshot_preview1: wasi.wasiImport
+        });
+      
+        try {
+            wasi.start(instance);
+        } catch (err) {
+            if (!String(err).includes('Exit code')) throw err;
+        }
+      
+        self.postMessage({jobId, type: 'result', output: stdout, errors: stderr, compileOutput: result.compileOutput });
+    } catch (err) {
+        self.postMessage({jobId, type: 'error', output: String(err?.stack || err)});
     }
-    let stdout = '', stderr = '';
-    const decoder = new TextDecoder();
-    const fds = [
-      new OpenFile(new File(new Uint8Array())),
-      new ConsoleStdout(data => { stdout += decoder.decode(data); }),
-      new ConsoleStdout(data => { stderr += decoder.decode(data); })
-    ];
-    const wasi = new WASI([], [], fds);
-    const instance = await WebAssembly.instantiate(result.module, { wasi_snapshot_preview1: wasi.wasiImport });
-    try { wasi.start(instance); } catch (e) { if (!String(e).includes('Exit code')) throw e; }
-    self.postMessage({ jobId, type: 'result', output: stdout, errors: stderr, compileOutput: result.compileOutput });
-  } catch (error) {
-    self.postMessage({ jobId, type: 'error', output: String(error?.stack || error) });
-  }
 };
