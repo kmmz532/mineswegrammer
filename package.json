@@ -1,0 +1,12 @@
+{
+  "name": "minemain-browsercc",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev": "vite", "build": "vite build", "preview": "vite preview"},
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "^0.4.2",
+    "browsercc": "0.1.1"
+  },
+  "devDependencies": {"vite": "^6.1.0"}
+}

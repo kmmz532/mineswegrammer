@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mine Swegrammer</title>
+</head>
+<body>
+<header><h1>Mine Swegrammer</h1><span>10 × 10・爆弾5個</span></header>
+<main>
+<section class="card">
+ <div class="cardhead"><h2>panelopen() の C/C++コード</h2></div>
+ <textarea id="source" spellcheck="false" aria-label="C/C++コード">#include <stdlib.h>
+#include <time.h>
+#include "mine.h"
+
+int inside(int i, int j) {
+    return i >= 0 && i < TATE && j >= 0 && j < YOKO;
+}
+
+int count_around(int board[TATE][YOKO], int i, int j, int value) {
+    int n = 0;
+    for (int dx = -1; dx <= 1; dx++)
+        for (int dy = -1; dy <= 1; dy++)
+            if (inside(i + dx, j + dy) && board[i + dx][j + dy] == value) n++;
+    return n;
+}
+
+void panelopen(int panel[TATE][YOKO], int *x, int *y, int init) {
+    int mine[TATE][YOKO] = {{0}};
+    if (init == 1) srand((unsigned) time(NULL));
+
+    for (int i = 0; i < TATE; i++) {
+        for (int j = 0; j < YOKO; j++) {
+            if (panel[i][j] < 1 || panel[i][j] > 8 || count_around(panel, i, j, NOP) != panel[i][j]) continue;
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                    if (inside(i + dx, j + dy) && panel[i + dx][j + dy] == NOP) mine[i + dx][j + dy] = TRUE;
+        }
+    }
+
+    for (int i = 0; i < TATE; i++) {
+        for (int j = 0; j < YOKO; j++) {
+            if (panel[i][j] < 0 || panel[i][j] > 8 || count_around(mine, i, j, TRUE) != panel[i][j]) continue;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    int ni = i + dx;
+                    int nj = j + dy;
+                    if (!inside(ni, nj) || panel[ni][nj] != NOP || mine[ni][nj]) continue;
+                    *x = ni;
+                    *y = nj;
+                    return;
+                }
+            }
+        }
+    }
+
+    while (1) {
+        *x = rand() % TATE;
+        *y = rand() % YOKO;
+        if (panel[*x][*y] == NOP && !mine[*x][*y]) return;
+    }
+}</textarea>
+ <div class="actions"><button class="primary" id="run">コンパイルして実行</button><button id="reset">再試行</button></div>
+ <div id="message" class="status">準備完了。コードを編集して実行してください。</div>
+</section>
+<section class="card">
+ <div class="cardhead"><h2>盤面</h2></div>
+ <div class="gamebody"><div class="stats"><span>ターン：<b id="turn">0</b></span><span>開いたマス：<b id="opened">0</b></span><span>状態：<b id="state">待機中</b></span></div><div id="board" class="board"></div><pre id="log" class="log">実行ログがここに表示されます。</pre></div>
+ <div class="status">11 = 未開封、0〜8 = 開封済み、✹ = 爆弾。攻略関数には実際の爆弾位置は渡しません。</div>
+</section>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body></html>
