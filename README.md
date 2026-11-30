@@ -22,17 +22,19 @@ npm run preview
 
 ## 構成
 - `src/main.js`: 画面の制御と実行結果の表示
-- `src/runner-worker.js`: browsercc によるコンパイルとWASI実行（Web Worker）
-- `src/harness.c`: ゲーム本体の `main()`。ユーザーコードの後ろに連結する
+- `src/compiler-worker.js`: browsercc のClang/LLDによるコンパイル（Web Worker）。WASMモジュール、sysroot、コンパイラ引数を保持し、2回目以降のコンパイルで再利用する
+- `src/runner-worker.js`: コンパイル結果のWASI実行（Web Worker）。タイムアウト時はこのWorkerだけを停止する
+- `src/harness.c`: minemain の動作と出力を再現する `main()`。ユーザーコードの後ろに連結する
 - `src/sample.c`: エディタの初期コード
 - `mine.h`: コンパイル時に仮想ファイルとして供給するヘッダ
 
 ## ユーザーコードの規約
 `panelopen()` と必要な補助関数を定義する。`main()` はハーネスが提供するため、ユーザーコードには記述しない。
 
-`panelopen(int panel[TATE][YOKO], int *x, int *y, int init)` の第4引数は初期化フラグである。初回の呼び出しだけ `1`、2回目以降は `0` が渡される。ターン番号ではない。
+`panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu)` の第4引数はターン番号である。範囲外または開封済みの座標を返した場合はエラーにならず、同じターン番号で再度呼び出される。
 
 ## 操作
+- 実行回数: 1回のときは盤面とログを表示する。2回以上のときは成功回数と平均開示数を表示する（100回版・1万回版に相当）。上限は10000回
 - `Ctrl+Enter`（macOS は `Cmd+Enter`）: コンパイルして実行
 - `Tab`: インデントを挿入
 - 編集中のコードはブラウザに自動保存する。初期コードに戻すには、ブラウザのサイトデータを削除する。

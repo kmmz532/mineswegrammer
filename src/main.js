@@ -3,29 +3,42 @@ import sampleSource from './sample.c?raw';
 
 const SIZE = 10;
 const CELLS = SIZE * SIZE;
-const NOP = 11;
 const TIMEOUT_MS = 30000;
 const STORAGE_KEY = 'mineswegrammer:source';
-const STATE_LABELS = { 1: 'エラー', 2: '爆弾', 3: 'クリア' };
+const MAX_GAMES = 10000;
 
 const $ = id => document.getElementById(id);
-let worker;
+let compiler;
+let runner;
 let job = 0;
 let executionTimer = null;
+let compileOutput = '';
 
-function createWorker() {
-    worker = new Worker(new URL('./runner-worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = receive;
-    worker.onerror = event => {
+function createCompiler() {
+    compiler = new Worker(new URL('./compiler-worker.js', import.meta.url), { type: 'module' });
+    compiler.onmessage = receiveCompiled;
+    compiler.onerror = event => {
         event.preventDefault();
-        finish('実行エラー', `Workerでエラーが発生しました: ${event.message || '不明なエラー'}`);
-        restartWorker();
+        finish('コンパイルエラー', `コンパイラのWorkerでエラーが発生しました: ${event.message || '不明なエラー'}`);
+        compiler.terminate();
+        createCompiler();
     };
 }
 
-function restartWorker() {
-    worker.terminate();
-    createWorker();
+function createRunner() {
+    runner = new Worker(new URL('./runner-worker.js', import.meta.url), { type: 'module' });
+    runner.onmessage = receiveResult;
+    runner.onerror = event => {
+        event.preventDefault();
+        finish('実行エラー', `実行用のWorkerでエラーが発生しました: ${event.message || '不明なエラー'}`);
+        restartRunner();
+    };
+}
+
+/* 実行用Workerだけを作り直す。読み込み済みのコンパイラは維持される。 */
+function restartRunner() {
+    runner.terminate();
+    createRunner();
 }
 
 function finish(state, log) {
@@ -36,19 +49,20 @@ function finish(state, log) {
     $('log').textContent = log;
 }
 
-function draw(values, last, bomb) {
+/* cells は本体の printpanel と同じ表記（B = 地雷、- = 未開封、数字 = 開封済み）。 */
+function draw(cells, last) {
     const fragment = document.createDocumentFragment();
     for (let i = 0; i < SIZE; i++) {
         for (let j = 0; j < SIZE; j++) {
-            const v = values[i * SIZE + j];
+            const v = cells[i * SIZE + j];
             const isLast = last && last.x === i && last.y === j;
             const cell = document.createElement('div');
-            cell.className = 'cell' + (v !== NOP ? ' open' : '') + (isLast ? ' current' : '') + (v > 0 && v < 4 ? ' n' + v : '');
-            if (bomb && isLast) {
+            cell.className = 'cell' + (v !== '-' ? ' open' : '') + (isLast ? ' current' : '') + (/^[1-3]$/.test(v) ? ' n' + v : '');
+            if (v === 'B') {
                 cell.textContent = '✹';
                 cell.classList.add('bomb');
             } else {
-                cell.textContent = v === NOP ? '·' : String(v);
+                cell.textContent = v === '-' ? '·' : v;
             }
             fragment.append(cell);
         }
@@ -56,31 +70,37 @@ function draw(values, last, bomb) {
     $('board').replaceChildren(fragment);
 }
 
+/* 本体（minemain）と同じ形式の出力から、盤面と集計を読み取る。 */
 function parseOutput(output) {
-    const result = { moves: [], logLines: [], summary: null, values: Array(CELLS).fill(NOP), bomb: false, last: null };
-    for (const line of output.trim().split(/\r?\n/)) {
-        const move = line.match(/^MOVE (\d+) (\d+) (\d+) (\S+)/);
+    const result = { turns: 0, opened: 0, bomb: false, last: null, cells: null, games: 0, success: null, average: null };
+    const boardRows = [];
+    for (const line of output.split(/\r?\n/)) {
+        const move = line.match(/^\s*(\d+)回目:\(\s*(-?\d+),\s*(-?\d+)\)(---BOMB!)?$/);
         if (move) {
-            result.moves.push(line);
-            result.logLines.push(line);
+            result.turns = +move[1];
             result.last = { x: +move[2], y: +move[3] };
-            if (move[4] === 'BOMB') result.bomb = true;
+            if (move[4]) result.bomb = true;
+            if (!move[4]) result.opened++;
             continue;
         }
-        const summary = line.match(/^SUMMARY (\d+) (\d+) (-?\d+) (-?\d+)/);
-        if (summary) {
-            result.summary = { ended: +summary[1], opened: +summary[2] };
+        if (/^\s*\d+回目：\s*\d+$/.test(line)) {
+            result.games++;
             continue;
         }
-        const board = line.match(/^BOARD((?:\s+-?\d+)+)$/);
-        if (board) {
-            const values = board[1].trim().split(/\s+/).map(Number);
-            if (values.length === CELLS) result.values = values;
+        const success = line.match(/^成功回数：(\d+)$/);
+        if (success) {
+            result.success = +success[1];
             continue;
         }
-        /* ERROR 行と、panelopen() 内の printf などのユーザー出力をログに残す。 */
-        if (line) result.logLines.push(line);
+        const average = line.match(/^平均開示数：\s*([\d.]+)$/);
+        if (average) {
+            result.average = average[1];
+            continue;
+        }
+        const row = line.trim().split(/\s+/);
+        if (row.length === SIZE && row.every(v => /^(B|-|\d)$/.test(v))) boardRows.push(...row);
     }
+    if (boardRows.length === CELLS) result.cells = boardRows;
     return result;
 }
 
@@ -88,26 +108,48 @@ function run() {
     const id = ++job;
     $('run').disabled = true;
     clearTimeout(executionTimer);
-    executionTimer = setTimeout(() => {
-        restartWorker();
-        finish('タイムアウト', `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。while(1) などの無限ループを確認してください。`);
-    }, TIMEOUT_MS);
     $('state').textContent = 'コンパイル中';
     $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
-    worker.postMessage({ jobId: id, source: $('source').value });
+    compiler.postMessage({ jobId: id, source: $('source').value });
 }
 
-function receive({ data }) {
+function receiveCompiled({ data }) {
     if (data.jobId !== job) return;
     if (data.type === 'compile-error') return finish('コンパイルエラー', data.output);
     if (data.type === 'error') return finish('実行エラー', data.output);
 
-    const { moves, logLines, summary, values, bomb, last } = parseOutput(data.output);
-    draw(values, last, bomb);
-    $('turn').textContent = moves.length;
-    $('opened').textContent = summary ? summary.opened : 0;
-    const state = summary ? (STATE_LABELS[summary.ended] || '終了') : (data.errors ? '実行エラー' : '終了');
-    finish(state, [logLines.join('\n'), data.errors, data.compileOutput].filter(Boolean).join('\n'));
+    compileOutput = data.compileOutput;
+    $('state').textContent = '実行中';
+    executionTimer = setTimeout(() => {
+        restartRunner();
+        finish('タイムアウト', `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。while(1) などの無限ループを確認してください。`);
+    }, TIMEOUT_MS);
+    runner.postMessage({ jobId: data.jobId, module: data.module, games: readGames() });
+}
+
+function readGames() {
+    const games = Math.trunc(Number($('games').value));
+    if (!Number.isFinite(games) || games < 1) return 1;
+    return Math.min(games, MAX_GAMES);
+}
+
+function receiveResult({ data }) {
+    if (data.jobId !== job) return;
+    if (data.type === 'error') return finish('実行エラー', data.output);
+
+    const result = parseOutput(data.output);
+    const log = [data.output.replace(/\s+$/, ''), data.errors, compileOutput].filter(Boolean).join('\n');
+    draw(result.cells || Array(CELLS).fill('-'), result.last);
+
+    if (result.success !== null) {
+        $('turn').textContent = result.games;
+        $('opened').textContent = result.average ?? '-';
+        return finish(`成功 ${result.success}/${result.games}`, log);
+    }
+    $('turn').textContent = result.turns;
+    $('opened').textContent = result.opened;
+    const state = data.errors ? '実行エラー' : result.bomb ? '爆弾' : result.cells ? 'クリア' : '終了';
+    finish(state, log);
 }
 
 function loadSource() {
@@ -119,15 +161,22 @@ function loadSource() {
     }
 }
 
+/* 初期コードのままなら保存しない。リポジトリで sample.c を更新したとき、未編集の利用者には新しい内容を表示するため。 */
 function saveSource() {
     try {
-        localStorage.setItem(STORAGE_KEY, $('source').value);
+        const source = $('source').value;
+        if (source === sampleSource) {
+            localStorage.removeItem(STORAGE_KEY);
+            return;
+        }
+        localStorage.setItem(STORAGE_KEY, source);
     } catch { /* 保存できなくても動作は継続する */ }
 }
 
-createWorker();
+createCompiler();
+createRunner();
 loadSource();
-draw(Array(CELLS).fill(NOP), null, false);
+draw(Array(CELLS).fill('-'), null);
 
 $('run').addEventListener('click', run);
 $('source').addEventListener('input', saveSource);
