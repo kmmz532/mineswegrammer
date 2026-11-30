@@ -97,12 +97,12 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int init) {
     *y = selected % YOKO;
 }</textarea>
  <div class="actions"><button class="primary" id="run">コンパイルして実行</button><button id="reset">再試行</button></div>
- <div id="message" class="status">準備完了。コードを編集して実行してください。</div>
+ <div id="message" class="status">準備完了</div>
 </section>
 <section class="card">
  <div class="cardhead"><h2>盤面</h2></div>
  <div class="gamebody"><div class="stats"><span>ターン：<b id="turn">0</b></span><span>開いたマス：<b id="opened">0</b></span><span>状態：<b id="state">待機中</b></span></div><div id="board" class="board"></div><pre id="log" class="log">実行ログがここに表示されます。</pre></div>
- <div class="status">11 = 未開封、0〜8 = 開封済み、✹ = 爆弾。攻略関数には実際の爆弾位置は渡しません。</div>
+ <div class="status">11 = 未開封、0〜8 = 開封済み、✹ = 爆弾</div>
 </section>
 </main>
 <script type="module" src="/src/main.js"></script>
