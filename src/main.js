@@ -1,11 +1,12 @@
 import './style.css';
 import sampleSource from './sample.c?raw';
-import { parseOutput, CELLS, SIZE } from './output-parser.js';
+import { parseOutput, parseLine, CELLS, SIZE, NUMB } from './output-parser.js';
 
 const TIMEOUT_MS = 120000;
 const MAX_GAMES = 10000;
 const SOURCE_KEY = 'mineswegrammer:source';
 const LANGUAGE_KEY = 'mineswegrammer:language';
+const SPEED_KEY = 'mineswegrammer:speed';
 
 const $ = id => document.getElementById(id);
 let compiler;
@@ -121,12 +122,64 @@ function receiveCompiled({ data }) {
     runner.postMessage({ jobId: data.jobId, module: data.module, games: readGames() });
 }
 
-function receiveResult({ data }) {
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function showLog(text) {
+    $('log').textContent = text;
+    $('log').scrollTop = $('log').scrollHeight;
+}
+
+/*
+ * 出力を1行ずつ表示し、1手（複数回実行では1ゲーム）ごとに delay ミリ秒待つ。
+ * 再生中に再度実行された場合は中断して false を返す。
+ */
+async function replay(id, output, finalCells, delay) {
+    const shown = [];
+    const cells = Array(CELLS).fill('-');
+    let opened = 0, games = 0, success = 0, total = 0;
+    draw(cells, null);
+    $('turn').textContent = 0;
+    $('opened').textContent = 0;
+    for (const line of output.trimEnd().split(/\r?\n/)) {
+        if (id !== job) return false;
+        shown.push(line);
+        const parsed = parseLine(line);
+        if (parsed?.type !== 'move' && parsed?.type !== 'game') continue;
+
+        if (parsed.type === 'move') {
+            const index = parsed.x * SIZE + parsed.y;
+            cells[index] = parsed.bomb ? 'B' : finalCells?.[index] ?? '-';
+            if (!parsed.bomb) opened++;
+            draw(cells, parsed);
+            $('turn').textContent = parsed.turn;
+            $('opened').textContent = opened;
+        }
+        if (parsed.type === 'game') {
+            games++;
+            if (parsed.opened === CELLS - NUMB) success++;
+            total += parsed.opened;
+            $('turn').textContent = games;
+            $('opened').textContent = (total / games).toFixed(2);
+            $('state').textContent = `再生中 成功 ${success}/${games}`;
+        }
+        showLog(shown.join('\n'));
+        await sleep(delay);
+    }
+    return id === job;
+}
+
+async function receiveResult({ data }) {
     if (data.jobId !== job) return;
     if (data.type === 'error') return finish('実行エラー', data.output);
 
     const result = parseOutput(data.output);
     const log = [data.output.trimEnd(), data.errors, compileOutput].filter(Boolean).join('\n');
+    const delay = Number($('speed').value);
+    if (delay > 0) {
+        /* 再生中も実行ボタンは押せるようにし、押されたら再生を打ち切る */
+        finish('再生中', '');
+        if (!await replay(data.jobId, data.output, result.cells, delay)) return;
+    }
     draw(result.cells || Array(CELLS).fill('-'), result.last);
 
     if (result.success !== null) {
@@ -152,11 +205,14 @@ $('source').value = readStorage(SOURCE_KEY) || sampleSource;
 /* 保存値が選択肢にない場合、select の値は空になるため既定の C に戻す */
 $('language').value = readStorage(LANGUAGE_KEY) || 'c';
 if (!$('language').value) $('language').value = 'c';
+$('speed').value = readStorage(SPEED_KEY) || '0';
+if (!$('speed').value) $('speed').value = '0';
 draw(Array(CELLS).fill('-'), null);
 
 $('run').addEventListener('click', run);
 $('source').addEventListener('input', saveSource);
 $('language').addEventListener('change', () => writeStorage(LANGUAGE_KEY, $('language').value));
+$('speed').addEventListener('change', () => writeStorage(SPEED_KEY, $('speed').value));
 $('source').addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();

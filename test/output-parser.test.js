@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOutput, CELLS } from '../src/output-parser.js';
+import { parseOutput, parseLine, CELLS } from '../src/output-parser.js';
 
 const row = cells => cells.join(' ') + ' ';
 
@@ -29,6 +29,7 @@ test('地雷を開いた行は開いたマス数に数えない', () => {
     assert.equal(result.opened, 1);
     assert.equal(result.bomb, true);
     assert.deepEqual(result.last, { x: 9, y: 9 });
+    assert.deepEqual(result.moves, [{ x: 3, y: 4, bomb: false }, { x: 9, y: 9, bomb: true }]);
     assert.equal(result.cells, null);
 });
 
@@ -44,4 +45,11 @@ test('panelopen() 内の printf など、形式に合わない行は無視する
     const result = parseOutput('debug: x=1\n  1回目:( 1, 1)\nhello world\n');
     assert.equal(result.turns, 1);
     assert.equal(result.cells, null);
+});
+
+test('parseLine は1行ごとの種類を判定する', () => {
+    assert.deepEqual(parseLine(' 12回目:( 3, 4)'), { type: 'move', turn: 12, x: 3, y: 4, bomb: false });
+    assert.deepEqual(parseLine('  3回目:( 9, 0)---BOMB!'), { type: 'move', turn: 3, x: 9, y: 0, bomb: true });
+    assert.deepEqual(parseLine('  7回目：95'), { type: 'game', game: 7, opened: 95 });
+    assert.equal(parseLine('debug'), null);
 });
