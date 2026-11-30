@@ -15,11 +15,15 @@ const LANGUAGES = {
     c: { program: 'clang', fileName: 'main.c', flags: ['-std=gnu17', '-O2'] },
     cpp: { program: 'clang++', fileName: 'main.cpp', flags: ['-std=c++17', '-O2'] }
 };
-const EXTRA_FILES = { 'mine.h': new TextEncoder().encode(mineHeader) };
+const DEFAULT_LANGUAGE = 'c';
+/* ウォームアップ用のソース。ハーネスと同じヘッダを読み込ませ、cc1 の JIT を温める。 */
+const WARMUP_SOURCE = '#include "mine.h"\nvoid panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu) { *x = kazu / YOKO; *y = kazu % YOKO; (void)panel; }';
 
 let toolchainPromise = null;
 /* 言語ごとのコンパイラ引数。ドライバの起動は言語ごとに一度だけ行う。 */
 const invocations = new Map();
+/* 次回のコンパイル用に、sysroot を書き込み済みの clang / lld インスタンスを用意しておく。 */
+let preparedTools = null;
 /* 直前にコンパイルしたソース（言語を含む）と結果。同じコードの再実行ではコンパイルを省略する。 */
 let lastKey = null;
 let lastResult = null;
@@ -32,63 +36,18 @@ function compileWasm(url) {
     });
 }
 
+/* sysroot を、コンパイラが使うヘッダと、リンカが使うライブラリに振り分ける。 */
 async function loadSysroot() {
     const response = await fetch(sysrootUrl);
-    const files = [];
+    const headers = [{ name: 'mine.h', dir: '', content: new TextEncoder().encode(mineHeader) }];
+    const libraries = [];
     for (const { name, content } of tarContents(await response.arrayBuffer())) {
         if (name.endsWith('/')) continue;
-        files.push({ name, dir: name.split('/').slice(0, -1).join('/'), content });
+        const file = { name, dir: name.split('/').slice(0, -1).join('/'), content };
+        const isHeader = name.startsWith('include/') || /^lib\/clang\/[^/]+\/include\//.test(name);
+        (isHeader ? headers : libraries).push(file);
     }
-    for (const [name, content] of Object.entries(EXTRA_FILES)) {
-        files.push({ name, dir: '', content });
-    }
-    return files;
-}
-
-/* コンパイル済みの WebAssembly.Module からEmscriptenモジュールを生成する。 */
-function createTool(factory, wasmModule, thisProgram, log) {
-    return factory({
-        thisProgram,
-        print: log,
-        printErr: log,
-        instantiateWasm(imports, onSuccess) {
-            WebAssembly.instantiate(wasmModule, imports).then(instance => onSuccess(instance, wasmModule));
-            return {};
-        }
-    });
-}
-
-function writeFiles(tool, files) {
-    const createdDirs = new Set();
-    for (const { name, dir, content } of files) {
-        if (dir && !createdDirs.has(dir)) {
-            tool.FS.mkdirTree(dir);
-            createdDirs.add(dir);
-        }
-        tool.FS.writeFile(name, content);
-    }
-}
-
-/* Clang ドライバに -### を渡し、cc1 と wasm-ld の引数を取得する。 */
-async function loadInvocation(clangModule, { program, fileName, flags }) {
-    let output = '';
-    const driver = await createTool(Clang, clangModule, program, line => { output += line + '\n'; });
-    driver.FS.writeFile(fileName, '');
-    driver.FS.mkdirTree('/lib/wasm32-wasi');
-    driver.FS.mkdirTree('/include/c++/v1');
-    driver.FS.writeFile('/lib/wasm32-wasi/crt1-command.o', new Uint8Array(0));
-    driver.FS.writeFile('/lib/wasm32-wasi/crt1-reactor.o', new Uint8Array(0));
-    if (driver.callMain([fileName, ...flags, '-###']) !== 0) {
-        throw new Error(`Clangドライバの起動に失敗しました。\n${output}`);
-    }
-    const lines = output.split('\n');
-    const parse = key => {
-        const line = lines.find(l => l.includes(key));
-        if (!line) throw new Error(`Clangドライバの出力に ${key} がありません。\n${output}`);
-        const args = line.match(/"([^"]*)"/g).map(s => s.slice(1, -1)).slice(1);
-        return { args, artifact: args[args.indexOf('-o') + 1] };
-    };
-    return { compiler: parse('-cc1'), linker: parse('wasm-ld') };
+    return { headers, libraries };
 }
 
 async function loadToolchain() {
@@ -109,6 +68,58 @@ function getToolchain() {
     return toolchainPromise;
 }
 
+/*
+ * コンパイル済みの WebAssembly.Module からEmscriptenモジュールを生成する。
+ * 出力は tool.log.text に集める。
+ */
+async function createTool(factory, wasmModule, thisProgram) {
+    const log = { text: '' };
+    const append = line => { log.text += line + '\n'; };
+    const tool = await factory({
+        thisProgram,
+        print: append,
+        printErr: append,
+        instantiateWasm(imports, onSuccess) {
+            WebAssembly.instantiate(wasmModule, imports).then(instance => onSuccess(instance, wasmModule));
+            return {};
+        }
+    });
+    tool.log = log;
+    return tool;
+}
+
+function writeFiles(tool, files) {
+    const createdDirs = new Set();
+    for (const { name, dir, content } of files) {
+        if (dir && !createdDirs.has(dir)) {
+            tool.FS.mkdirTree(dir);
+            createdDirs.add(dir);
+        }
+        tool.FS.writeFile(name, content);
+    }
+}
+
+/* Clang ドライバに -### を渡し、cc1 と wasm-ld の引数を取得する。 */
+async function loadInvocation(clangModule, { program, fileName, flags }) {
+    const driver = await createTool(Clang, clangModule, program);
+    driver.FS.writeFile(fileName, '');
+    driver.FS.mkdirTree('/lib/wasm32-wasi');
+    driver.FS.mkdirTree('/include/c++/v1');
+    driver.FS.writeFile('/lib/wasm32-wasi/crt1-command.o', new Uint8Array(0));
+    driver.FS.writeFile('/lib/wasm32-wasi/crt1-reactor.o', new Uint8Array(0));
+    if (driver.callMain([fileName, ...flags, '-###']) !== 0) {
+        throw new Error(`Clangドライバの起動に失敗しました。\n${driver.log.text}`);
+    }
+    const lines = driver.log.text.split('\n');
+    const parse = key => {
+        const line = lines.find(l => l.includes(key));
+        if (!line) throw new Error(`Clangドライバの出力に ${key} がありません。\n${driver.log.text}`);
+        const args = line.match(/"([^"]*)"/g).map(s => s.slice(1, -1)).slice(1);
+        return { args, artifact: args[args.indexOf('-o') + 1] };
+    };
+    return { compiler: parse('-cc1'), linker: parse('wasm-ld') };
+}
+
 function getInvocation(clangModule, language) {
     if (!invocations.has(language)) {
         invocations.set(language, loadInvocation(clangModule, LANGUAGES[language]).catch(err => {
@@ -119,42 +130,82 @@ function getInvocation(clangModule, language) {
     return invocations.get(language);
 }
 
-async function compile(source, language) {
+/*
+ * sysroot を書き込んだ clang / lld インスタンスを生成する。
+ * cc1 と wasm-ld には引数をすべて明示して渡すため、インスタンスは言語によらず共通で使える。
+ */
+async function prepareTools() {
     const { clangModule, lldModule, sysroot } = await getToolchain();
-    const invocation = await getInvocation(clangModule, language);
-    const { program, fileName } = LANGUAGES[language];
-    let log = '';
-    const append = line => { log += line + '\n'; };
-
-    /* Emscripten の callMain は1インスタンスにつき1回のため、インスタンスは毎回生成する。
-       また callMain は引数の配列を書き換えるため、キャッシュした配列はコピーして渡す。 */
     const [clang, lld] = await Promise.all([
-        createTool(Clang, clangModule, program, append),
-        createTool(LLD, lldModule, 'wasm-ld', append)
+        createTool(Clang, clangModule, 'clang'),
+        createTool(LLD, lldModule, 'wasm-ld')
     ]);
-
-    writeFiles(clang, sysroot);
-    clang.FS.writeFile(fileName,source + '\n' + HARNESS);
-    if (clang.callMain([...invocation.compiler.args]) !== 0) return { log, module: null };
-
-    writeFiles(lld, sysroot);
-    lld.FS.writeFile(invocation.compiler.artifact, clang.FS.readFile(invocation.compiler.artifact));
-    if (lld.callMain([...invocation.linker.args]) !== 0) return { log, module: null };
-
-    const module = await WebAssembly.compile(lld.FS.readFile(invocation.linker.artifact));
-    return { log, module };
+    writeFiles(clang, sysroot.headers);
+    writeFiles(lld, sysroot.libraries);
+    return { clang, lld };
 }
 
-self.onmessage = async ({ data }) => {
-    const { jobId, source } = data;
-    const language = LANGUAGES[data.language] ? data.language : 'c';
+/* 用意済みのインスタンスを取り出す。用意がなければその場で生成する。 */
+function takeTools() {
+    const tools = preparedTools ?? prepareTools();
+    preparedTools = null;
+    return tools;
+}
+
+/* 結果の返信を先に行うため、次回用のインスタンスの準備は次のタスクで始める。 */
+function prepareNextTools() {
+    setTimeout(() => {
+        if (preparedTools) return;
+        preparedTools = prepareTools();
+        preparedTools.catch(() => { preparedTools = null; });
+    }, 0);
+}
+
+async function compile(source, language) {
+    const { clangModule } = await getToolchain();
+    const invocation = await getInvocation(clangModule, language);
+    const { fileName } = LANGUAGES[language];
+    /* Emscripten の callMain は1インスタンスにつき1回のため、インスタンスは毎回取り替える。 */
+    const { clang, lld } = await takeTools();
+    const logs = () => clang.log.text + lld.log.text;
+
+    /* callMain は引数の配列を書き換えるため、キャッシュした配列はコピーして渡す。 */
+    clang.FS.writeFile(fileName, source + '\n' + HARNESS);
+    if (clang.callMain([...invocation.compiler.args]) !== 0) return { log: logs(), module: null };
+
+    lld.FS.writeFile(invocation.compiler.artifact, clang.FS.readFile(invocation.compiler.artifact));
+    if (lld.callMain([...invocation.linker.args]) !== 0) return { log: logs(), module: null };
+
+    const module = await WebAssembly.compile(lld.FS.readFile(invocation.linker.artifact));
+    return { log: logs(), module };
+}
+
+/* 直前と同じソースならコンパイル結果を再利用する。 */
+async function compileCached(source, language) {
     const key = `${language}\n${source}`;
+    if (key === lastKey) return lastResult;
     try {
-        if (key !== lastKey) {
-            lastResult = await compile(source, language);
-            lastKey = lastResult.module ? key : null;
-        }
-        const { log, module } = lastResult;
+        lastResult = await compile(source, language);
+        lastKey = lastResult.module ? key : null;
+        return lastResult;
+    } finally {
+        prepareNextTools();
+    }
+}
+
+/* Workerへの依頼は1件ずつ順番に処理する。ウォームアップ中の依頼はその完了を待つ。 */
+let queue = Promise.resolve();
+function enqueue(task) {
+    const result = queue.then(task);
+    queue = result.catch(() => {});
+    return result;
+}
+
+self.onmessage = ({ data }) => enqueue(async () => {
+    const { jobId, source } = data;
+    const language = LANGUAGES[data.language] ? data.language : DEFAULT_LANGUAGE;
+    try {
+        const { log, module } = await compileCached(source, language);
         if (!module) {
             self.postMessage({ jobId, type: 'compile-error', output: log || 'コンパイルに失敗しました。' });
             return;
@@ -163,7 +214,7 @@ self.onmessage = async ({ data }) => {
     } catch (err) {
         self.postMessage({ jobId, type: 'error', output: String(err?.stack || err) });
     }
-};
+});
 
-/* ページを開いた時点でコンパイラ一式の読み込みと、既定の言語（C）の引数取得を開始する */
-getToolchain().then(({ clangModule }) => getInvocation(clangModule, 'c')).catch(() => {});
+/* ページを開いた時点でコンパイラ一式を読み込み、ダミーのコンパイルで cc1 の JIT を温めておく */
+enqueue(() => compile(WARMUP_SOURCE, DEFAULT_LANGUAGE).finally(prepareNextTools)).catch(() => {});

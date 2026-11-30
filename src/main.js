@@ -1,12 +1,11 @@
 import './style.css';
 import sampleSource from './sample.c?raw';
+import { parseOutput, CELLS, SIZE } from './output-parser.js';
 
-const SIZE = 10;
-const CELLS = SIZE * SIZE;
 const TIMEOUT_MS = 120000;
-const STORAGE_KEY = 'mineswegrammer:source';
-const LANGUAGE_KEY = 'mineswegrammer:language';
 const MAX_GAMES = 10000;
+const SOURCE_KEY = 'mineswegrammer:source';
+const LANGUAGE_KEY = 'mineswegrammer:language';
 
 const $ = id => document.getElementById(id);
 let compiler;
@@ -15,25 +14,50 @@ let job = 0;
 let executionTimer = null;
 let compileOutput = '';
 
-function createCompiler() {
-    compiler = new Worker(new URL('./compiler-worker.js', import.meta.url), { type: 'module' });
-    compiler.onmessage = receiveCompiled;
-    compiler.onerror = event => {
+/* localStorage が使えない環境（プライベートモード等）でも動作を継続する */
+function readStorage(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+function writeStorage(key, value) {
+    try {
+        if (value === null) {
+            localStorage.removeItem(key);
+            return;
+        }
+        localStorage.setItem(key, value);
+    } catch { /* 保存できなくても動作は継続する */ }
+}
+
+/*
+ * Workerにメッセージとエラーの処理を設定する。
+ * Vite は new Worker(new URL(...)) の形でしかWorkerをバンドルしないため、生成は呼び出し側で行う。
+ */
+function setUpWorker(worker, onMessage, errorState, onError) {
+    worker.onmessage = onMessage;
+    worker.onerror = event => {
         event.preventDefault();
-        finish('コンパイルエラー', `コンパイラのWorkerでエラーが発生しました: ${event.message || '不明なエラー'}`);
+        finish(errorState, `Workerでエラーが発生しました: ${event.message || '不明なエラー'}`);
+        onError();
+    };
+    return worker;
+}
+
+function createCompiler() {
+    const worker = new Worker(new URL('./compiler-worker.js', import.meta.url), { type: 'module' });
+    compiler = setUpWorker(worker, receiveCompiled, 'コンパイルエラー', () => {
         compiler.terminate();
         createCompiler();
-    };
+    });
 }
 
 function createRunner() {
-    runner = new Worker(new URL('./runner-worker.js', import.meta.url), { type: 'module' });
-    runner.onmessage = receiveResult;
-    runner.onerror = event => {
-        event.preventDefault();
-        finish('実行エラー', `実行用のWorkerでエラーが発生しました: ${event.message || '不明なエラー'}`);
-        restartRunner();
-    };
+    const worker = new Worker(new URL('./runner-worker.js', import.meta.url), { type: 'module' });
+    runner = setUpWorker(worker, receiveResult, '実行エラー', restartRunner);
 }
 
 /* 実行用Workerだけを作り直す。読み込み済みのコンパイラは維持される。 */
@@ -53,56 +77,25 @@ function finish(state, log) {
 /* cells は本体の printpanel と同じ表記（B = 地雷、- = 未開封、数字 = 開封済み）。 */
 function draw(cells, last) {
     const fragment = document.createDocumentFragment();
-    for (let i = 0; i < SIZE; i++) {
-        for (let j = 0; j < SIZE; j++) {
-            const v = cells[i * SIZE + j];
-            const isLast = last && last.x === i && last.y === j;
-            const cell = document.createElement('div');
-            cell.className = 'cell' + (v !== '-' ? ' open' : '') + (isLast ? ' current' : '') + (/^[1-3]$/.test(v) ? ' n' + v : '');
-            if (v === 'B') {
-                cell.textContent = '✹';
-                cell.classList.add('bomb');
-            } else {
-                cell.textContent = v === '-' ? '·' : v;
-            }
-            fragment.append(cell);
+    cells.forEach((v, index) => {
+        const isLast = last && last.x === Math.floor(index / SIZE) && last.y === index % SIZE;
+        const cell = document.createElement('div');
+        cell.className = 'cell' + (v !== '-' ? ' open' : '') + (isLast ? ' current' : '') + (/^[1-3]$/.test(v) ? ' n' + v : '');
+        if (v === 'B') {
+            cell.textContent = '✹';
+            cell.classList.add('bomb');
+        } else {
+            cell.textContent = v === '-' ? '·' : v;
         }
-    }
+        fragment.append(cell);
+    });
     $('board').replaceChildren(fragment);
 }
 
-/* 本体（minemain）と同じ形式の出力から、盤面と集計を読み取る。 */
-function parseOutput(output) {
-    const result = { turns: 0, opened: 0, bomb: false, last: null, cells: null, games: 0, success: null, average: null };
-    const boardRows = [];
-    for (const line of output.split(/\r?\n/)) {
-        const move = line.match(/^\s*(\d+)回目:\(\s*(-?\d+),\s*(-?\d+)\)(---BOMB!)?$/);
-        if (move) {
-            result.turns = +move[1];
-            result.last = { x: +move[2], y: +move[3] };
-            if (move[4]) result.bomb = true;
-            if (!move[4]) result.opened++;
-            continue;
-        }
-        if (/^\s*\d+回目：\s*\d+$/.test(line)) {
-            result.games++;
-            continue;
-        }
-        const success = line.match(/^成功回数：(\d+)$/);
-        if (success) {
-            result.success = +success[1];
-            continue;
-        }
-        const average = line.match(/^平均開示数：\s*([\d.]+)$/);
-        if (average) {
-            result.average = average[1];
-            continue;
-        }
-        const row = line.trim().split(/\s+/);
-        if (row.length === SIZE && row.every(v => /^(B|-|\d)$/.test(v))) boardRows.push(...row);
-    }
-    if (boardRows.length === CELLS) result.cells = boardRows;
-    return result;
+function readGames() {
+    const games = Math.trunc(Number($('games').value));
+    if (!Number.isFinite(games) || games < 1) return 1;
+    return Math.min(games, MAX_GAMES);
 }
 
 function run() {
@@ -128,18 +121,12 @@ function receiveCompiled({ data }) {
     runner.postMessage({ jobId: data.jobId, module: data.module, games: readGames() });
 }
 
-function readGames() {
-    const games = Math.trunc(Number($('games').value));
-    if (!Number.isFinite(games) || games < 1) return 1;
-    return Math.min(games, MAX_GAMES);
-}
-
 function receiveResult({ data }) {
     if (data.jobId !== job) return;
     if (data.type === 'error') return finish('実行エラー', data.output);
 
     const result = parseOutput(data.output);
-    const log = [data.output.replace(/\s+$/, ''), data.errors, compileOutput].filter(Boolean).join('\n');
+    const log = [data.output.trimEnd(), data.errors, compileOutput].filter(Boolean).join('\n');
     draw(result.cells || Array(CELLS).fill('-'), result.last);
 
     if (result.success !== null) {
@@ -153,49 +140,23 @@ function receiveResult({ data }) {
     finish(state, log);
 }
 
-function loadSource() {
-    try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        $('source').value = saved || sampleSource;
-    } catch {
-        $('source').value = sampleSource;
-    }
-}
-
 /* 初期コードのままなら保存しない。リポジトリで sample.c を更新したとき、未編集の利用者には新しい内容を表示するため。 */
 function saveSource() {
-    try {
-        const source = $('source').value;
-        if (source === sampleSource) {
-            localStorage.removeItem(STORAGE_KEY);
-            return;
-        }
-        localStorage.setItem(STORAGE_KEY, source);
-    } catch { /* 保存できなくても動作は継続する */ }
-}
-
-function loadLanguage() {
-    try {
-        const saved = localStorage.getItem(LANGUAGE_KEY);
-        if (saved) $('language').value = saved;
-    } catch { /* 保存できない環境では既定の C を使う */ }
-}
-
-function saveLanguage() {
-    try {
-        localStorage.setItem(LANGUAGE_KEY, $('language').value);
-    } catch { /* 保存できなくても動作は継続する */ }
+    const source = $('source').value;
+    writeStorage(SOURCE_KEY, source === sampleSource ? null : source);
 }
 
 createCompiler();
 createRunner();
-loadSource();
-loadLanguage();
+$('source').value = readStorage(SOURCE_KEY) || sampleSource;
+/* 保存値が選択肢にない場合、select の値は空になるため既定の C に戻す */
+$('language').value = readStorage(LANGUAGE_KEY) || 'c';
+if (!$('language').value) $('language').value = 'c';
 draw(Array(CELLS).fill('-'), null);
 
 $('run').addEventListener('click', run);
 $('source').addEventListener('input', saveSource);
-$('language').addEventListener('change', saveLanguage);
+$('language').addEventListener('change', () => writeStorage(LANGUAGE_KEY, $('language').value));
 $('source').addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
