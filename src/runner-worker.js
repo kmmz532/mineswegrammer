@@ -31,7 +31,8 @@ int main(void) {
   int opened=0, ended=0, lastx=-1, lasty=-1;
   for (int turn=1; turn<=TATE*YOKO-NUMB; turn++) {
     int x=-1,y=-1;
-    panelopen(panel,&x,&y,turn);
+    /* panelopen() の第4引数はターン数ではなく、初回呼び出しかどうかを示すフラグ。 */
+    panelopen(panel,&x,&y,turn==1);
     if (x<0||x>=TATE||y<0||y>=YOKO) {
       printf("ERROR invalid-coordinate %d %d\\n",x,y);
       ended=1;
@@ -82,7 +83,7 @@ int main(void) {
 }
 `;
     const result = await compile({
-      source: source + '\n' + harness,
+      source: source + '\\n' + harness,
       fileName: 'main.c',
       flags: ['-std=c++17', '-O2'],
       extraFiles: { 'mine.h': mineHeader }
