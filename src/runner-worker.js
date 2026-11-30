@@ -21,8 +21,7 @@ int main(void) {
   int real[TATE][YOKO] = {{0}};
   int panel[TATE][YOKO];
   int n = 0;
-  /* clock()も混ぜ、同じ秒に再実行しても同じ盤面になりにくくする。 */
-  srand((unsigned)time(NULL) ^ (unsigned)clock());
+  srand((unsigned)time(NULL));
   while (n < NUMB) {
     int a = rand() % TATE, b = rand() % YOKO;
     if (real[a][b] != BOMB) { real[a][b] = BOMB; n++; }
