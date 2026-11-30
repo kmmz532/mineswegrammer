@@ -12,6 +12,9 @@ const MAX_GAMES = 10000;
 const SOURCE_KEY = 'mineswegrammer:source';
 const LANGUAGE_KEY = 'mineswegrammer:language';
 const SPEED_KEY = 'mineswegrammer:speed';
+const GAME_WIDTH_KEY = 'mineswegrammer:game-width';
+/* 区切り線で変えられる盤面側の幅の下限。コード側も同じ幅を下回らないようにする */
+const MIN_PANE_WIDTH = 320;
 const TIMEOUT_MESSAGE = `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。無限ループや、範囲外、開封済みの座標を返し続けていないかを確認してください。`;
 
 const $ = id => document.getElementById(id);
@@ -259,8 +262,48 @@ function getSource() {
 
 createCompiler();
 createRunner();
+/*
+ * コードと盤面の間の区切り線。ドラッグ（または左右キー）で盤面側の幅を変え、ブラウザに保存する。
+ * 幅は style.css の main の --game-width に設定する。
+ */
+function setGameWidth(width) {
+    const main = document.querySelector('main');
+    const max = main.clientWidth - MIN_PANE_WIDTH - $('splitter').offsetWidth;
+    const clamped = Math.round(Math.max(MIN_PANE_WIDTH, Math.min(width, max)));
+    main.style.setProperty('--game-width', `${clamped}px`);
+    return clamped;
+}
+
+function setUpSplitter() {
+    const splitter = $('splitter');
+    const main = document.querySelector('main');
+    const saved = Number(readStorage(GAME_WIDTH_KEY));
+    if (saved > 0) setGameWidth(saved);
+
+    splitter.addEventListener('pointerdown', event => {
+        splitter.setPointerCapture(event.pointerId);
+        splitter.classList.add('dragging');
+    });
+    splitter.addEventListener('pointermove', event => {
+        if (!splitter.hasPointerCapture(event.pointerId)) return;
+        setGameWidth(main.getBoundingClientRect().right - event.clientX);
+    });
+    splitter.addEventListener('pointerup', event => {
+        splitter.releasePointerCapture(event.pointerId);
+        splitter.classList.remove('dragging');
+        writeStorage(GAME_WIDTH_KEY, String(splitter.nextElementSibling.offsetWidth));
+    });
+    splitter.addEventListener('keydown', event => {
+        const step = { ArrowLeft: 20, ArrowRight: -20 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        writeStorage(GAME_WIDTH_KEY, String(setGameWidth(splitter.nextElementSibling.offsetWidth + step)));
+    });
+}
+
 bindSelect($('language'), LANGUAGE_KEY, 'c');
 bindSelect($('speed'), SPEED_KEY, '0');
 drawBoard(emptyCells());
 
+setUpSplitter();
 $('run').addEventListener('click', run);

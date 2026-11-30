@@ -11,9 +11,21 @@ h1 {
     margin: 0;
 }
 main {
+    --game-width: 500px;
     display: grid;
-    grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
-    gap: 16px;
+    grid-template-columns: minmax(320px, 1fr) 8px var(--game-width);
+    gap: 8px;
+}
+.splitter {
+    cursor: col-resize;
+    background: #eee;
+    border-left: 1px solid #ccc;
+    border-right: 1px solid #ccc;
+    touch-action: none;
+}
+.splitter:hover, .splitter:focus-visible, .splitter.dragging {
+    background: #ccc;
+    outline: none;
 }
 .card {
     min-width: 0;
@@ -62,7 +74,6 @@ input[type="number"] {
 .board {
     display: grid;
     grid-template-columns: repeat(10, minmax(22px, 1fr));
-    max-width: 500px;
 }
 .cell {
     aspect-ratio: 1;
@@ -115,6 +126,9 @@ input[type="number"] {
     }
     main {
         grid-template-columns: 1fr
+    }
+    .splitter {
+        display: none
     }
     #source {
         height: 420px

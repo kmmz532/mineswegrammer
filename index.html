@@ -12,6 +12,7 @@
  <div id="source" aria-label="C/C++コード"></div>
  <div class="actions"><select id="language" aria-label="言語"><option value="c">C (gnu17)</option><option value="cpp">C++ (c++17)</option></select><label>回数 <input id="games" type="number" min="1" max="10000" value="1"></label><select id="speed" aria-label="表示速度"><option value="0">実時間</option><option value="50">0.05秒間隔</option><option value="100">0.1秒間隔</option><option value="300">0.3秒間隔</option><option value="500">0.5秒間隔</option><option value="1000">1秒間隔</option></select><button id="run">コンパイルして実行</button></div>
 </section>
+<div id="splitter" class="splitter" role="separator" aria-orientation="vertical" aria-label="コードと盤面の境界" tabindex="0"></div>
 <section class="card">
  <div class="cardhead"><h2>盤面</h2></div>
  <div class="gamebody"><div class="stats"><span>ターン：<b id="turn">0</b></span><span>開いたマス：<b id="opened">0</b></span><span>状態：<b id="state">待機中</b></span></div><div id="board" class="board"></div><pre id="log" class="log">実行ログがここに表示されます。</pre></div>
