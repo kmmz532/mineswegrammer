@@ -10,13 +10,18 @@ import sysrootUrl from 'browsercc/dist/sysroot.tar?url';
 import mineHeader from '../mine.h?raw';
 import HARNESS from './harness.c?raw';
 
-const FILE_NAME = 'main.c';
-const FLAGS = ['-std=c++17', '-O2'];
+/* 言語ごとのドライバ名・ファイル名・フラグ。C は本体の実行環境（gcc の既定）に合わせて gnu17 とする。 */
+const LANGUAGES = {
+    c: { program: 'clang', fileName: 'main.c', flags: ['-std=gnu17', '-O2'] },
+    cpp: { program: 'clang++', fileName: 'main.cpp', flags: ['-std=c++17', '-O2'] }
+};
 const EXTRA_FILES = { 'mine.h': new TextEncoder().encode(mineHeader) };
 
 let toolchainPromise = null;
-/* 直前にコンパイルしたソースと結果。同じコードの再実行ではコンパイルを省略する。 */
-let lastSource = null;
+/* 言語ごとのコンパイラ引数。ドライバの起動は言語ごとに一度だけ行う。 */
+const invocations = new Map();
+/* 直前にコンパイルしたソース（言語を含む）と結果。同じコードの再実行ではコンパイルを省略する。 */
+let lastKey = null;
 let lastResult = null;
 
 function compileWasm(url) {
@@ -64,16 +69,16 @@ function writeFiles(tool, files) {
     }
 }
 
-/* Clang ドライバに -### を渡し、cc1 と wasm-ld の引数を取得する。フラグは固定のため一度だけ実行する。 */
-async function getInvocation(clangModule) {
+/* Clang ドライバに -### を渡し、cc1 と wasm-ld の引数を取得する。 */
+async function loadInvocation(clangModule, { program, fileName, flags }) {
     let output = '';
-    const driver = await createTool(Clang, clangModule, 'clang++', line => { output += line + '\n'; });
-    driver.FS.writeFile(FILE_NAME, '');
+    const driver = await createTool(Clang, clangModule, program, line => { output += line + '\n'; });
+    driver.FS.writeFile(fileName, '');
     driver.FS.mkdirTree('/lib/wasm32-wasi');
     driver.FS.mkdirTree('/include/c++/v1');
     driver.FS.writeFile('/lib/wasm32-wasi/crt1-command.o', new Uint8Array(0));
     driver.FS.writeFile('/lib/wasm32-wasi/crt1-reactor.o', new Uint8Array(0));
-    if (driver.callMain([FILE_NAME, ...FLAGS, '-###']) !== 0) {
+    if (driver.callMain([fileName, ...flags, '-###']) !== 0) {
         throw new Error(`Clangドライバの起動に失敗しました。\n${output}`);
     }
     const lines = output.split('\n');
@@ -92,8 +97,7 @@ async function loadToolchain() {
         compileWasm(lldWasmUrl),
         loadSysroot()
     ]);
-    const invocation = await getInvocation(clangModule);
-    return { clangModule, lldModule, sysroot, invocation };
+    return { clangModule, lldModule, sysroot };
 }
 
 function getToolchain() {
@@ -105,20 +109,32 @@ function getToolchain() {
     return toolchainPromise;
 }
 
-async function compile(source) {
-    const { clangModule, lldModule, sysroot, invocation } = await getToolchain();
+function getInvocation(clangModule, language) {
+    if (!invocations.has(language)) {
+        invocations.set(language, loadInvocation(clangModule, LANGUAGES[language]).catch(err => {
+            invocations.delete(language);
+            throw err;
+        }));
+    }
+    return invocations.get(language);
+}
+
+async function compile(source, language) {
+    const { clangModule, lldModule, sysroot } = await getToolchain();
+    const invocation = await getInvocation(clangModule, language);
+    const { program, fileName } = LANGUAGES[language];
     let log = '';
     const append = line => { log += line + '\n'; };
 
     /* Emscripten の callMain は1インスタンスにつき1回のため、インスタンスは毎回生成する。
        また callMain は引数の配列を書き換えるため、キャッシュした配列はコピーして渡す。 */
     const [clang, lld] = await Promise.all([
-        createTool(Clang, clangModule, 'clang++', append),
+        createTool(Clang, clangModule, program, append),
         createTool(LLD, lldModule, 'wasm-ld', append)
     ]);
 
     writeFiles(clang, sysroot);
-    clang.FS.writeFile(FILE_NAME, source + '\n' + HARNESS);
+    clang.FS.writeFile(fileName,source + '\n' + HARNESS);
     if (clang.callMain([...invocation.compiler.args]) !== 0) return { log, module: null };
 
     writeFiles(lld, sysroot);
@@ -131,10 +147,12 @@ async function compile(source) {
 
 self.onmessage = async ({ data }) => {
     const { jobId, source } = data;
+    const language = LANGUAGES[data.language] ? data.language : 'c';
+    const key = `${language}\n${source}`;
     try {
-        if (source !== lastSource) {
-            lastResult = await compile(source);
-            lastSource = lastResult.module ? source : null;
+        if (key !== lastKey) {
+            lastResult = await compile(source, language);
+            lastKey = lastResult.module ? key : null;
         }
         const { log, module } = lastResult;
         if (!module) {
@@ -147,5 +165,5 @@ self.onmessage = async ({ data }) => {
     }
 };
 
-/* ページを開いた時点でコンパイラ一式の読み込みを開始する */
-getToolchain().catch(() => {});
+/* ページを開いた時点でコンパイラ一式の読み込みと、既定の言語（C）の引数取得を開始する */
+getToolchain().then(({ clangModule }) => getInvocation(clangModule, 'c')).catch(() => {});

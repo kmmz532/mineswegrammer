@@ -3,8 +3,9 @@ import sampleSource from './sample.c?raw';
 
 const SIZE = 10;
 const CELLS = SIZE * SIZE;
-const TIMEOUT_MS = 30000;
+const TIMEOUT_MS = 120000;
 const STORAGE_KEY = 'mineswegrammer:source';
+const LANGUAGE_KEY = 'mineswegrammer:language';
 const MAX_GAMES = 10000;
 
 const $ = id => document.getElementById(id);
@@ -110,7 +111,7 @@ function run() {
     clearTimeout(executionTimer);
     $('state').textContent = 'コンパイル中';
     $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
-    compiler.postMessage({ jobId: id, source: $('source').value });
+    compiler.postMessage({ jobId: id, source: $('source').value, language: $('language').value });
 }
 
 function receiveCompiled({ data }) {
@@ -122,7 +123,7 @@ function receiveCompiled({ data }) {
     $('state').textContent = '実行中';
     executionTimer = setTimeout(() => {
         restartRunner();
-        finish('タイムアウト', `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。while(1) などの無限ループを確認してください。`);
+        finish('タイムアウト', `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。無限ループや、範囲外、開封済みの座標を返し続けていないかを確認してください。`);
     }, TIMEOUT_MS);
     runner.postMessage({ jobId: data.jobId, module: data.module, games: readGames() });
 }
@@ -173,13 +174,28 @@ function saveSource() {
     } catch { /* 保存できなくても動作は継続する */ }
 }
 
+function loadLanguage() {
+    try {
+        const saved = localStorage.getItem(LANGUAGE_KEY);
+        if (saved) $('language').value = saved;
+    } catch { /* 保存できない環境では既定の C を使う */ }
+}
+
+function saveLanguage() {
+    try {
+        localStorage.setItem(LANGUAGE_KEY, $('language').value);
+    } catch { /* 保存できなくても動作は継続する */ }
+}
+
 createCompiler();
 createRunner();
 loadSource();
+loadLanguage();
 draw(Array(CELLS).fill('-'), null);
 
 $('run').addEventListener('click', run);
 $('source').addEventListener('input', saveSource);
+$('language').addEventListener('change', saveLanguage);
 $('source').addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
