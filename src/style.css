@@ -22,12 +22,10 @@ main {
     max-width: 1400px
 }
 .card {
-    border: 1px solid #ccc;
     min-width: 0
 }
 .cardhead {
     padding: 8px;
-    border-bottom: 1px solid #ccc
 }
 .cardhead h2 {
     font-size: 15px;
@@ -39,7 +37,6 @@ main {
     display: block;
     resize: vertical;
     padding: 10px;
-    border: 0;
     background: #fff;
     color: #111;
     font: 13px/1.5 monospace;
@@ -49,8 +46,7 @@ main {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
-    padding: 8px;
-    border-top: 1px solid #ccc
+    padding: 8px 0;
 }
 .info, .status {
     padding: 8px;
