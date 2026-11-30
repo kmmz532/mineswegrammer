@@ -66,19 +66,12 @@ function receive({
         return;
     }
     const lines = data.output.trim().split(/\r?\n/);
-    let moves = [],
-        summary = null,
-        values = Array(100).fill(11),
-        bomb = false,
-        last = null;
+    let moves = [], summary = null, values = Array(100).fill(11), bomb = false, last = null;
     for (const line of lines) {
         let m = line.match(/^MOVE (\d+) (\d+) (\d+) (\S+)/);
         if (m) {
             moves.push(line);
-            last = {
-                x: +m[2],
-                y: +m[3]
-            };
+            last = { x: +m[2], y: +m[3] };
             if (m[4] === 'BOMB') bomb = true;
             continue;
         }
@@ -89,8 +82,8 @@ function receive({
         if (line.startsWith('ERROR')) moves.push(line);
     }
     draw(values, last, bomb);
-    const opened = summary ? +summary[2] : 0,
-        turns = moves.filter(x => x.startsWith('MOVE')).length;
+    const opened = summary ? +summary[2] : 0;
+    const turns = moves.filter(x => x.startsWith('MOVE')).length;
     $('turn').textContent = turns;
     $('opened').textContent = opened;
     const state = summary ? ({
