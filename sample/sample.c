@@ -4,7 +4,7 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu) {
 	int cx = TATE / 2;
 	int cy = YOKO / 2;
 
-	// 中央から徐々に探索範囲を広げる
+	// 中央から探索していく
 	for (int r = 0; r < TATE + YOKO; r++) {
 		for (int i = -r; i <= r; i++) {
 			for (int j = -r; j <= r; j++) {
