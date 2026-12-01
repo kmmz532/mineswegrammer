@@ -47,12 +47,9 @@ main {
 .card {
     min-width: 0;
 }
-.cardhead {
-    padding: 8px;
-}
-.cardhead h2 {
+h2 {
     font-size: 15px;
-    margin: 0;
+    margin: 8px;
 }
 #source {
     width: 100%;
