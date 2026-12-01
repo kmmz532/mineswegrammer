@@ -1,12 +1,12 @@
 #include "mine.h"
 
-// i, j が盤面の範囲内かどうか
-int inside(int y, int x) {
-	return 0 <= y && y < TATE && 0 <= x && x < YOKO;
+// x, y が盤面の範囲内かどうか
+int inside(int x, int y) {
+	return 0 <= x && x < YOKO && 0 <= y && y < TATE;
 }
 
-// i, j の周り8マスから、値がvalueのマスの数を取得する
-int count_around(int panel[TATE][YOKO], int y, int x, int value) {
+// x, y の周り8マスから、値がvalueのマスの数を取得する
+int count_around(int panel[TATE][YOKO], int x, int y, int value) {
 	int n = 0;
 	for (int dy = -1; dy <= 1; dy++) {
 		for (int dx = -1; dx <= 1; dx++) {
@@ -26,10 +26,10 @@ void panelopen(int panel[TATE][YOKO], int *py, int *px, int kazu) {
 	for (int y = 0; y < TATE; ++y) {
 		for (int x = 0; x < YOKO; ++x) {
 			if (panel[y][x] < 1 || panel[y][x] > 8) continue; // 周りに爆弾があるとわからない、そもそもないなら飛ばす (1-8の範囲なら進む)
-			if (count_around(panel, y, x, NOP) != panel[y][x]) continue;
+			if (count_around(panel, x, y, NOP) != panel[y][x]) continue;
 			for (int dy = -1; dy <= 1; dy++) {
 				for (int dx = -1; dx <= 1; dx++) {
-					if (!inside(y + dy, x + dx)) continue;
+					if (!inside(x + dx, y + dy)) continue;
 					if (panel[y + dy][x + dx] != NOP) continue;
 					mine[y + dy][x + dx] = TRUE;
 				}
@@ -41,12 +41,12 @@ void panelopen(int panel[TATE][YOKO], int *py, int *px, int kazu) {
 	for (int y = 0; y < TATE; ++y) {
 		for (int x = 0; x < YOKO; ++x) {
 			if (panel[y][x] < 0 || panel[y][x] > 8) continue; // 0 より小さく、8より大きいなら未開封マスなので飛ばす (爆弾数0～8は周囲の爆弾数であってそれ自体は安全マス)
-			if (count_around(mine, y, x, TRUE) != panel[y][x]) continue; 
+			if (count_around(mine, x, y, TRUE) != panel[y][x]) continue; 
 			for (int dy = -1; dy <= 1; dy++) {
 				for (int dx = -1; dx <= 1; dx++) {
 					int ny = y + dy;
 					int nx = x + dx;
-					if (!inside(ny, nx)) continue;
+					if (!inside(nx, ny)) continue;
 					if (panel[ny][nx] != NOP || mine[ny][nx]) continue;
 					*px = nx;
 					*py = ny;
@@ -77,13 +77,13 @@ void panelopen(int panel[TATE][YOKO], int *py, int *px, int kazu) {
 	for (int y = 0; y < TATE; ++y) {
 		for (int x = 0; x < YOKO; ++x) {
 			if (panel[y][x] < 1 || panel[y][x] > 8) continue;
-			int flags = count_around(mine, y, x, TRUE);
-			int hidden = count_around(panel, y, x, NOP) - flags;
+			int flags = count_around(mine, x, y, TRUE);
+			int hidden = count_around(panel, x, y, NOP) - flags;
 			if (hidden == 0) continue;
 			double p = (double) (panel[y][x] - flags) / hidden;
 			for (int dy = -1; dy <= 1; dy++) {
 				for (int dx = -1; dx <= 1; dx++) {
-					if (!inside(y + dy, x + dx)) continue;
+					if (!inside(x + dx, y + dy)) continue;
 					if (p <= prob[y + dy][x + dx]) continue; 
 					prob[y + dy][x + dx] = p;
 				}
