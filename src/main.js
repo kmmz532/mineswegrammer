@@ -141,7 +141,7 @@ function finish(state, log) {
     setRunning(false);
     $('run').disabled = false;
     showStats({ state });
-    $('log').textContent = log;
+    showLog(log);
 }
 
 /* 実行中のプログラムを止める。実行用Workerだけを作り直すので、コンパイラは維持される */
@@ -165,7 +165,7 @@ function run() {
     clearTimeout(executionTimer);
     compileStartedAt = performance.now();
     showStats({ state: 'コンパイル中' });
-    $('log').textContent = 'Clangを起動しています。初回は時間がかかる場合があります。';
+    showLog('Clangを起動しています。初回は時間がかかる場合があります。');
     compiler.postMessage({ jobId: id, source: getSource(), language: $('language').value });
 }
 
