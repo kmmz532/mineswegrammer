@@ -25,7 +25,8 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu) {
 	// 数値と周りの未開封マスの数が同じなら、その未開封マスは全て地雷
 	for (int i = 0; i < TATE; i++) {
 		for (int j = 0; j < YOKO; j++) {
-			if (panel[i][j] < 1 || panel[i][j] > 8 || count_around(panel, i, j, NOP) != panel[i][j]) continue;
+			if (panel[i][j] < 1 || panel[i][j] > 8) continue; // 周りに爆弾があるとわからない、そもそもないなら飛ばす (1-8の範囲なら進む)
+			if (count_around(panel, i, j, NOP) != panel[i][j]) continue;
 			for (int dx = -1; dx <= 1; dx++) {
 				for (int dy = -1; dy <= 1; dy++) {
 					if (!inside(i + dx, j + dy)) continue;
@@ -39,7 +40,8 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu) {
 	// 数値と周りの地雷の数が同じなら、地雷でない未開封マスは開ける
 	for (int i = 0; i < TATE; i++) {
 		for (int j = 0; j < YOKO; j++) {
-			if (panel[i][j] < 0 || panel[i][j] > 8 || count_around(mine, i, j, TRUE) != panel[i][j]) continue;
+			if (panel[i][j] < 0 || panel[i][j] > 8) continue; // 0 より小さく、8より大きいなら未開封マスなので飛ばす (爆弾数0～8は周囲の爆弾数であってそれ自体は安全マス)
+			if (count_around(mine, i, j, TRUE) != panel[i][j]) continue; 
 			for (int dx = -1; dx <= 1; dx++) {
 				for (int dy = -1; dy <= 1; dy++) {
 					int ni = i + dx;
@@ -63,6 +65,7 @@ void panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu) {
 			if (panel[i][j] == NOP) unopened++;
 		}
 	}
+	
 	double prob[TATE][YOKO];
 	for (int i = 0; i < TATE; i++) {
 		for (int j = 0; j < YOKO; j++) {
