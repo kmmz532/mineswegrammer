@@ -7,8 +7,8 @@ import { indentWithTab } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { cpp } from '@codemirror/lang-cpp';
 
-const TIMEOUT_MS = 120000;
-const MAX_GAMES = 10000;
+const TIMEOUT_MS = 5 * 60 * 1000; // 5分間
+const MAX_GAMES = 99999999;
 const SOURCE_KEY = 'mineswegrammer:source';
 const LANGUAGE_KEY = 'mineswegrammer:language';
 const SPEED_KEY = 'mineswegrammer:speed';
@@ -131,7 +131,7 @@ function restartRunner() {
 /* 実行ボタンの表示を切り替える。実行中は「停止」として押せるようにする */
 function setRunning(value) {
     running = value;
-    $('run').textContent = value ? '停止' : 'コンパイルして実行';
+    $('run').textContent = value ? '停止' : '実行';
 }
 
 /* 実行を終え、実行ボタンを押せる状態に戻す。 */
