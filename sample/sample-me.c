@@ -8,8 +8,8 @@ int inside(int x, int y) {
 // x, y の周り8マスから、値がvalueのマスの数を取得する
 int count_around(int panel[TATE][YOKO], int x, int y, int value) {
 	int n = 0;
-	for (int dy = -1; dy <= 1; dy++) {
-		for (int dx = -1; dx <= 1; dx++) {
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
 			if (!inside(y + dy, x + dx)) continue;
 			if (panel[y + dy][x + dx] != value) continue;
 			n++;
@@ -20,17 +20,28 @@ int count_around(int panel[TATE][YOKO], int x, int y, int value) {
 }
 
 void panelopen(int panel[TATE][YOKO], int *py, int *px, int kazu) {
-	int mine[TATE][YOKO] = {{0}};
+	static int mine[TATE][YOKO] = {{0}};
+
+    // 初回ならば初期化しておく (2回以上、回すときの対応)
+    if (kazu == 0) {
+        for (int y = 0; y < TATE; ++y) {
+            for (int x = 0; x < YOKO; ++x) {
+                mine[y][x] = FALSE;
+            }
+        }
+    }
 
 	// 数値と周りの未開封マスの数が同じなら、その未開封マスは全て地雷
 	for (int y = 0; y < TATE; ++y) {
 		for (int x = 0; x < YOKO; ++x) {
 			if (panel[y][x] < 1 || panel[y][x] > 8) continue; // 周りに爆弾があるとわからない、そもそもないなら飛ばす (1-8の範囲なら進む)
-			if (count_around(panel, x, y, NOP) != panel[y][x]) continue;
-			for (int dy = -1; dy <= 1; dy++) {
-				for (int dx = -1; dx <= 1; dx++) {
+            if (count_around(mine, x, y, TRUE) == panel[y][x]) continue; // 確定しているので飛ばす
+            if (count_around(panel, x, y, NOP) != panel[y][x]) continue;
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
 					if (!inside(x + dx, y + dy)) continue;
 					if (panel[y + dy][x + dx] != NOP) continue;
+                    if (mine[y + dy][x + dx]) continue;
 					mine[y + dy][x + dx] = TRUE;
 				}
 			}
@@ -42,8 +53,8 @@ void panelopen(int panel[TATE][YOKO], int *py, int *px, int kazu) {
 		for (int x = 0; x < YOKO; ++x) {
 			if (panel[y][x] < 0 || panel[y][x] > 8) continue; // 0 より小さく、8より大きいなら未開封マスなので飛ばす (爆弾数0～8は周囲の爆弾数であってそれ自体は安全マス)
 			if (count_around(mine, x, y, TRUE) != panel[y][x]) continue; 
-			for (int dy = -1; dy <= 1; dy++) {
-				for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
 					int ny = y + dy;
 					int nx = x + dx;
 					if (!inside(nx, ny)) continue;
@@ -81,8 +92,8 @@ void panelopen(int panel[TATE][YOKO], int *py, int *px, int kazu) {
 			int hidden = count_around(panel, x, y, NOP) - flags;
 			if (hidden == 0) continue;
 			double p = (double) (panel[y][x] - flags) / hidden;
-			for (int dy = -1; dy <= 1; dy++) {
-				for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
 					if (!inside(x + dx, y + dy)) continue;
 					if (p <= prob[y + dy][x + dx]) continue; 
 					prob[y + dy][x + dx] = p;
