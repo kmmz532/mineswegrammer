@@ -1,18 +1,22 @@
-/* コンパイル済みのWASMをWASI上で実行する。無限ループ時はメインスレッドがこのWorkerごと停止する。 */
+/*
+ * コンパイル済みのWASMをWASI上で実行する。無限ループ時はメインスレッドがこのWorkerごと停止する。
+ * stdin を指定した場合は標準入力として渡す（Go ではユーザーのコードを渡す）。
+ * loadErrorCode を指定した場合、その終了コードはコードの読み込みエラーとして compile-error で返す。
+ */
 import { WASI, File, OpenFile, ConsoleStdout } from '@bjorn3/browser_wasi_shim';
 
 self.onmessage = async ({ data }) => {
-    const { jobId, module, games } = data;
+    const { jobId, module, games, stdin = '', args = [], loadErrorCode } = data;
     try {
         const outDecoder = new TextDecoder(), errDecoder = new TextDecoder();
         let stdout = '', stderr = '';
         const fds = [
-            new OpenFile(new File(new Uint8Array())),
+            new OpenFile(new File(new TextEncoder().encode(stdin))),
             new ConsoleStdout(chunk => { stdout += outDecoder.decode(chunk, { stream: true }); }),
             new ConsoleStdout(chunk => { stderr += errDecoder.decode(chunk, { stream: true }); })
         ];
-        /* 実行回数は argv[1] としてハーネスに渡す */
-        const wasi = new WASI(['main', String(games)], [], fds);
+        /* 実行回数は argv[1]、args はその後ろの引数としてハーネスに渡す */
+        const wasi = new WASI(['main', String(games), ...args.map(String)], [], fds);
         const instance = await WebAssembly.instantiate(module, {
             wasi_snapshot_preview1: wasi.wasiImport
         });
@@ -21,6 +25,10 @@ self.onmessage = async ({ data }) => {
         let runtimeError = '';
         try {
             const code = wasi.start(instance);
+            if (code === loadErrorCode) {
+                self.postMessage({ jobId, type: 'compile-error', output: stderr || 'コードの読み込みに失敗しました。' });
+                return;
+            }
             if (code !== 0) runtimeError = `終了コード ${code} で終了しました。`;
         } catch (err) {
             runtimeError = `実行時エラー: ${err?.message || err}`;

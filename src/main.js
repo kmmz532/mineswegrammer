@@ -1,18 +1,29 @@
 import './style.css';
-import sampleSource from '../sample/sample.c?raw';
-import { parseOutput, parseLine, CELLS, SIZE, NUMB } from './output-parser.js';
+import sampleC from '../sample/sample.c?raw';
+import sampleGo from '../sample/sample.go?raw';
+import { parseOutput, parseLine, DEFAULT_CONFIG } from './output-parser.js';
 import { EditorView, basicSetup } from 'codemirror';
 import { keymap } from '@codemirror/view';
+import { Compartment } from '@codemirror/state';
 import { indentWithTab } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { cpp } from '@codemirror/lang-cpp';
+import { go } from '@codemirror/lang-go';
+import goRunnerUrl from './generated/go-runner.wasm?url';
 
 const TIMEOUT_MS = 5 * 60 * 1000; // 5分間
 const MAX_GAMES = 99999999;
-const SOURCE_KEY = 'mineswegrammer:source';
+/* C と C++ は同じコードを共有し、Go は別に保存する */
+const SOURCE_KEYS = { c: 'mineswegrammer:source', go: 'mineswegrammer:source:go' };
+/* go/main.go がコードの読み込みエラー時に返す終了コード */
+const GO_LOAD_ERROR_CODE = 2;
 const LANGUAGE_KEY = 'mineswegrammer:language';
 const SPEED_KEY = 'mineswegrammer:speed';
 const GAME_WIDTH_KEY = 'mineswegrammer:game-width';
+const CONFIG_KEY = 'mineswegrammer:config';
+/* 盤面の縦横の範囲。compiler-worker.js の LIMITS と合わせる */
+const MIN_SIZE = 2;
+const MAX_SIZE = 30;
 /* 区切り線で変えられる盤面側の幅の下限。コード側も同じ幅を下回らないようにする */
 const MIN_PANE_WIDTH = 320;
 const TIMEOUT_MESSAGE = `実行が${TIMEOUT_MS / 1000}秒を超えたため停止しました。無限ループや、範囲外、開封済みの座標を返し続けていないかを確認してください。`;
@@ -50,13 +61,51 @@ function bindSelect(select, key, fallback) {
     select.addEventListener('change', () => writeStorage(key, select.value));
 }
 
-const emptyCells = () => Array(CELLS).fill('-');
+const clamp = (value, min, max, fallback) => {
+    const n = Math.trunc(Number(value));
+    return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback;
+};
+
+/* 画面の入力欄から盤面の設定（縦・横・爆弾数）を読み取る。爆弾数は全マス数未満に制限する */
+function readConfig() {
+    const tate = clamp($('tate').value, MIN_SIZE, MAX_SIZE, DEFAULT_CONFIG.tate);
+    const yoko = clamp($('yoko').value, MIN_SIZE, MAX_SIZE, DEFAULT_CONFIG.yoko);
+    const numb = clamp($('numb').value, 1, tate * yoko - 1, DEFAULT_CONFIG.numb);
+    return { tate, yoko, numb };
+}
+
+/* 入力欄を保存値で復元し、変更時に値を補正して保存する。設定が変わったら空の盤面を描き直す */
+function bindConfig() {
+    let saved = {};
+    try {
+        saved = JSON.parse(readStorage(CONFIG_KEY)) || {};
+    } catch { /* 保存値が壊れていれば既定値を使う */ }
+    for (const key of ['tate', 'yoko', 'numb']) $(key).value = saved[key] ?? DEFAULT_CONFIG[key];
+    const apply = () => {
+        const config = readConfig();
+        for (const key of ['tate', 'yoko', 'numb']) $(key).value = config[key];
+        $('numb').max = config.tate * config.yoko - 1;
+        writeStorage(CONFIG_KEY, JSON.stringify(config));
+        if (!running) {
+            boardConfig = config;
+            drawBoard(emptyCells());
+        }
+    };
+    for (const key of ['tate', 'yoko', 'numb']) $(key).addEventListener('change', apply);
+    apply();
+}
+
+/* 盤面に表示している設定。実行中は、そのコンパイルに使った設定を保持する */
+let boardConfig = DEFAULT_CONFIG;
+const emptyCells = () => Array(boardConfig.tate * boardConfig.yoko).fill('-');
 
 /* cells は本体の printpanel と同じ表記（B = 地雷、- = 未開封、数字 = 開封済み）。last は直前に開いたマス。 */
 function drawBoard(cells, last = null) {
+    const { yoko } = boardConfig;
+    $('board').style.setProperty('--yoko', yoko);
     const fragment = document.createDocumentFragment();
     cells.forEach((v, index) => {
-        const isLast = last && last.x === Math.floor(index / SIZE) && last.y === index % SIZE;
+        const isLast = last && last.x === Math.floor(index / yoko) && last.y === index % yoko;
         const cell = document.createElement('div');
         cell.className = 'cell' + (v !== '-' ? ' open' : '') + (isLast ? ' current' : '') + (/^[1-3]$/.test(v) ? ' n' + v : '');
         if (v === 'B') {
@@ -94,6 +143,27 @@ let running = false;
 let compileStartedAt = 0;
 let runStartedAt = 0;
 let compileSeconds = 0;
+/* Go のランナー（Yaegi）。Go を選択したときに初めて取得する */
+let goRunnerPromise = null;
+
+const isGo = () => $('language').value === 'go';
+const sourceKey = () => (isGo() ? SOURCE_KEYS.go : SOURCE_KEYS.c);
+const sampleSource = () => (isGo() ? sampleGo : sampleC);
+
+function loadGoRunner() {
+    goRunnerPromise ??= WebAssembly.compileStreaming(fetch(goRunnerUrl))
+        .catch(async () => {
+            /* MIME タイプが application/wasm でない環境向けの代替経路 */
+            const response = await fetch(goRunnerUrl);
+            return WebAssembly.compile(await response.arrayBuffer());
+        })
+        .catch(err => {
+            /* 取得に失敗した場合は次回に再試行する */
+            goRunnerPromise = null;
+            throw err;
+        });
+    return goRunnerPromise;
+}
 
 /*
  * Workerにメッセージとエラーの処理を設定する。
@@ -164,9 +234,30 @@ function run() {
     $('run').disabled = true;
     clearTimeout(executionTimer);
     compileStartedAt = performance.now();
+    if (isGo()) return runGo(id);
     showStats({ state: 'コンパイル中' });
     showLog('Clangを起動しています。初回は時間がかかる場合があります。');
-    compiler.postMessage({ jobId: id, source: getSource(), language: $('language').value });
+    compiler.postMessage({ jobId: id, source: getSource(), language: $('language').value, config: readConfig() });
+}
+
+/* Go はコンパイルせず、Yaegi のランナーにコードを渡して実行する */
+async function runGo(id) {
+    showStats({ state: '読込中' });
+    showLog('Goのランナーを読み込んでいます。初回は時間がかかる場合があります。');
+    let module;
+    try {
+        module = await loadGoRunner();
+    } catch (err) {
+        if (id === job) finish('実行エラー', `Goのランナーを読み込めませんでした: ${err?.message || err}`);
+        return;
+    }
+    if (id !== job) return;
+    const config = readConfig();
+    startRunner(id, module, '', config, {
+        stdin: getSource(),
+        args: [config.tate, config.yoko, config.numb],
+        loadErrorCode: GO_LOAD_ERROR_CODE
+    });
 }
 
 function receiveCompiled({ data }) {
@@ -179,7 +270,13 @@ function receiveCompiled({ data }) {
     if (data.type === 'compile-error') return finish('コンパイルエラー', data.output);
     if (data.type === 'error') return finish('実行エラー', data.output);
 
-    compileOutput = data.compileOutput;
+    startRunner(data.jobId, data.module, data.compileOutput, data.config);
+}
+
+/* 実行用Workerに WASM を渡して実行を始める。options は runner-worker.js に渡す追加の項目 */
+function startRunner(id, module, output, config, options = {}) {
+    compileOutput = output;
+    boardConfig = config;
     compileSeconds = performance.now() - compileStartedAt;
     runStartedAt = performance.now();
     showStats({ state: '実行中' });
@@ -189,7 +286,7 @@ function receiveCompiled({ data }) {
         restartRunner();
         finish('タイムアウト', TIMEOUT_MESSAGE);
     }, TIMEOUT_MS);
-    runner.postMessage({ jobId: data.jobId, module: data.module, games: readGames() });
+    runner.postMessage({ jobId: id, module, games: readGames(), ...options });
 }
 
 /*
@@ -207,12 +304,12 @@ async function replay(id, output, finalCells, delay) {
     for (const line of output.trimEnd().split(/\r?\n/)) {
         if (id !== job) return false;
         shown.push(line);
-        const parsed = parseLine(line);
+        const parsed = parseLine(line, boardConfig.yoko);
         /* 待機するのは1手または1ゲームの行だけ。それ以外の行は次の待機時にまとめて表示する */
         if (parsed?.type !== 'move' && parsed?.type !== 'game') continue;
 
         if (parsed.type === 'move') {
-            const index = parsed.x * SIZE + parsed.y;
+            const index = parsed.x * boardConfig.yoko + parsed.y;
             cells[index] = parsed.bomb ? 'B' : finalCells?.[index] ?? '-';
             if (!parsed.bomb) opened++;
             drawBoard(cells, parsed);
@@ -221,7 +318,7 @@ async function replay(id, output, finalCells, delay) {
         if (parsed.type === 'game') {
             games++;
             total += parsed.opened;
-            if (parsed.opened === CELLS - NUMB) success++;
+            if (parsed.opened === boardConfig.tate * boardConfig.yoko - boardConfig.numb) success++;
             showStats({ turn: games, opened: (total / games).toFixed(2), state: `再生中 成功 ${success}/${games}` });
         }
         showLog(shown.join('\n'));
@@ -242,9 +339,10 @@ function summarize(result, errors) {
 async function receiveResult({ data }) {
     if (data.jobId !== job) return;
     if (data.type === 'error') return finish('実行エラー', data.output);
+    if (data.type === 'compile-error') return finish('コンパイルエラー', data.output);
 
     const timing = `コンパイル ${formatSeconds(compileSeconds)} / 実行 ${formatSeconds(performance.now() - runStartedAt)}`;
-    const result = parseOutput(data.output);
+    const result = parseOutput(data.output, boardConfig);
     const delay = Number($('speed').value);
     if (delay > 0) {
         /* 再生中も実行ボタンは押せるようにし、押されたら再生を打ち切る */
@@ -258,26 +356,33 @@ async function receiveResult({ data }) {
     finish(state, [data.output.trimEnd(), data.errors, compileOutput, timing].filter(Boolean).join('\n'));
 }
 
-/* 初期コードのままなら保存しない。リポジトリで sample.c を更新したとき、未編集の利用者には新しい内容を表示するため。 */
+/* 初期コードのままなら保存しない。リポジトリで sample を更新したとき、未編集の利用者には新しい内容を表示するため。 */
 function saveSource() {
     const source = getSource();
-    writeStorage(SOURCE_KEY, source === sampleSource ? null : source);
+    writeStorage(sourceKey(), source === sampleSource() ? null : source);
 }
 
+const loadSource = () => readStorage(sourceKey()) || sampleSource();
+const highlight = () => (isGo() ? go() : cpp());
+const languageExtension = new Compartment();
+
+/* エディタの初期内容を言語で決めるため、言語の選択はエディタより先に復元する */
+bindSelect($('language'), LANGUAGE_KEY, 'c');
+
 /*
- * C/C++ のシンタックスハイライト付きエディタ（CodeMirror）。
+ * シンタックスハイライト付きエディタ（CodeMirror）。
  * 枠・高さ・フォントは style.css の #source に従い、エディタはその中いっぱいに広げる。
  */
 const editor = new EditorView({
     parent: $('source'),
-    doc: readStorage(SOURCE_KEY) || sampleSource,
+    doc: loadSource(),
     extensions: [
         keymap.of([
             { key: 'Mod-Enter', run: () => { if (!$('run').disabled && !running) run(); return true; } },
             indentWithTab
         ]),
         basicSetup,
-        cpp(),
+        languageExtension.of(highlight()),
         indentUnit.of('    '),
         EditorView.updateListener.of(update => { if (update.docChanged) saveSource(); }),
         EditorView.theme({
@@ -292,6 +397,22 @@ $('source').style.overflow = 'hidden';
 function getSource() {
     return editor.state.doc.toString();
 }
+
+/*
+ * 言語を切り替えたら、その言語のコードとハイライトに切り替える。
+ * Go のランナーは、Go を選択した時点（保存値で Go が選ばれている場合は起動時）に取得する。
+ */
+let editingGo = isGo();
+$('language').addEventListener('change', () => {
+    if (isGo()) loadGoRunner().catch(() => {});
+    if (isGo() === editingGo) return;
+    editingGo = isGo();
+    editor.dispatch({
+        changes: { from: 0, to: editor.state.doc.length, insert: loadSource() },
+        effects: languageExtension.reconfigure(highlight())
+    });
+});
+if (isGo()) loadGoRunner().catch(() => {});
 
 createCompiler();
 createRunner();
@@ -338,9 +459,8 @@ function setUpSplitter() {
     });
 }
 
-bindSelect($('language'), LANGUAGE_KEY, 'c');
 bindSelect($('speed'), SPEED_KEY, '0');
-drawBoard(emptyCells());
+bindConfig();
 
 setUpSplitter();
 $('run').addEventListener('click', () => (running ? stop() : run()));

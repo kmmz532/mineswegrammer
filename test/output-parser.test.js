@@ -53,3 +53,10 @@ test('parseLine は1行ごとの種類を判定する', () => {
     assert.deepEqual(parseLine('  7回目：95'), { type: 'game', game: 7, opened: 95 });
     assert.equal(parseLine('debug'), null);
 });
+
+test('盤面の大きさを指定すると、その列数と行数で盤面を読み取る', () => {
+    const output = ['  1回目:( 0, 0)', '', row(['0', 'B', '-', '-', '-']), ...Array(2).fill(row(Array(5).fill('-'))), ''].join('\n');
+    const result = parseOutput(output, { tate: 3, yoko: 5 });
+    assert.equal(result.cells.length, 15);
+    assert.equal(parseOutput(output).cells, null);
+});

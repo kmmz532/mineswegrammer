@@ -1,7 +1,6 @@
-export const SIZE = 10;
-export const CELLS = SIZE * SIZE;
-/* 地雷数（mine.h の NUMB）。全マスを開ききったゲームを成功とみなす判定に使う。 */
-export const NUMB = 5;
+/* 盤面の既定値（mine.h の TATE、YOKO、NUMB）。画面から変更できる。 */
+export const DEFAULT_CONFIG = Object.freeze({ tate: 10, yoko: 10, numb: 5 });
+export const CELLS = DEFAULT_CONFIG.tate * DEFAULT_CONFIG.yoko;
 
 const MOVE_LINE = /^\s*(\d+)回目:\(\s*(-?\d+),\s*(-?\d+)\)(---BOMB!)?$/;
 const GAME_LINE = /^\s*(\d+)回目：\s*(\d+)$/;
@@ -17,7 +16,7 @@ const BOARD_CELL = /^(B|-|\d)$/;
  *   board:   printpanel の1行（cells）
  * いずれにも当たらない行（panelopen() 内の printf など）は null を返す。
  */
-export function parseLine(line) {
+export function parseLine(line, yoko = DEFAULT_CONFIG.yoko) {
     const move = line.match(MOVE_LINE);
     if (move) return { type: 'move', turn: +move[1], x: +move[2], y: +move[3], bomb: Boolean(move[4]) };
     const game = line.match(GAME_LINE);
@@ -27,7 +26,7 @@ export function parseLine(line) {
     const average = line.match(AVERAGE_LINE);
     if (average) return { type: 'average', value: average[1] };
     const row = line.trim().split(/\s+/);
-    if (row.length === SIZE && row.every(v => BOARD_CELL.test(v))) return { type: 'board', cells: row };
+    if (row.length === yoko && row.every(v => BOARD_CELL.test(v))) return { type: 'board', cells: row };
     return null;
 }
 
@@ -37,11 +36,11 @@ export function parseLine(line) {
  * cells は printpanel と同じ表記（B = 地雷、- = 未開封、数字 = 開封済み）で、盤面がなければ null。
  * success は複数回実行したときだけ数値になる。
  */
-export function parseOutput(output) {
+export function parseOutput(output, { tate, yoko } = DEFAULT_CONFIG) {
     const result = { moves: [], turns: 0, opened: 0, bomb: false, last: null, cells: null, games: 0, success: null, average: null };
     const boardCells = [];
     for (const line of output.split(/\r?\n/)) {
-        const parsed = parseLine(line);
+        const parsed = parseLine(line, yoko);
         if (!parsed) continue;
         if (parsed.type === 'move') {
             result.turns = parsed.turn;
@@ -65,6 +64,6 @@ export function parseOutput(output) {
         }
         boardCells.push(...parsed.cells);
     }
-    if (boardCells.length === CELLS) result.cells = boardCells;
+    if (boardCells.length === tate * yoko) result.cells = boardCells;
     return result;
 }

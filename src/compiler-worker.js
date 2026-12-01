@@ -16,6 +16,26 @@ const LANGUAGES = {
     cpp: { program: 'clang++', fileName: 'main.cpp', flags: ['-std=c++17', '-O2'] }
 };
 const DEFAULT_LANGUAGE = 'c';
+/* 画面から指定できる盤面の範囲。harness.c は盤面2枚分をスタックに確保するため、上限を設ける。 */
+const LIMITS = { min: 2, max: 30 };
+const DEFAULT_CONFIG = { tate: 10, yoko: 10, numb: 5 };
+
+/* 盤面の設定を検証し、範囲外の値は既定値に戻す。 */
+function normalizeConfig(config = {}) {
+    const size = v => (Number.isInteger(v) && v >= LIMITS.min && v <= LIMITS.max ? v : null);
+    const tate = size(config.tate) ?? DEFAULT_CONFIG.tate;
+    const yoko = size(config.yoko) ?? DEFAULT_CONFIG.yoko;
+    const numb = Number.isInteger(config.numb) && config.numb >= 1 && config.numb < tate * yoko ? config.numb : Math.min(DEFAULT_CONFIG.numb, tate * yoko - 1);
+    return { tate, yoko, numb };
+}
+
+/* mine.h の TATE、YOKO、NUMB を指定値に置き換える。 */
+function buildHeader({ tate, yoko, numb }) {
+    return mineHeader
+        .replace(/(#define\s+TATE\s+)\d+/, `$1${tate}`)
+        .replace(/(#define\s+YOKO\s+)\d+/, `$1${yoko}`)
+        .replace(/(#define\s+NUMB\s+)\d+/, `$1${numb}`);
+}
 /* ウォームアップ用のソース。ハーネスと同じヘッダを読み込ませ、cc1 の JIT を温める。 */
 const WARMUP_SOURCE = '#include "mine.h"\nvoid panelopen(int panel[TATE][YOKO], int *x, int *y, int kazu) { *x = kazu / YOKO; *y = kazu % YOKO; (void)panel; }';
 
@@ -161,7 +181,7 @@ function prepareNextTools() {
     }, 0);
 }
 
-async function compile(source, language) {
+async function compile(source, language, config = DEFAULT_CONFIG) {
     const { clangModule } = await getToolchain();
     const invocation = await getInvocation(clangModule, language);
     const { fileName } = LANGUAGES[language];
@@ -170,6 +190,7 @@ async function compile(source, language) {
     const logs = () => clang.log.text + lld.log.text;
 
     /* callMain は引数の配列を書き換えるため、キャッシュした配列はコピーして渡す。 */
+    clang.FS.writeFile('mine.h', buildHeader(config));
     clang.FS.writeFile(fileName, source + '\n' + HARNESS);
     if (clang.callMain([...invocation.compiler.args]) !== 0) return { log: logs(), module: null };
 
@@ -181,11 +202,11 @@ async function compile(source, language) {
 }
 
 /* 直前と同じソースならコンパイル結果を再利用する。 */
-async function compileCached(source, language) {
-    const key = `${language}\n${source}`;
+async function compileCached(source, language, config) {
+    const key = `${language}\n${JSON.stringify(config)}\n${source}`;
     if (key === lastKey) return lastResult;
     try {
-        lastResult = await compile(source, language);
+        lastResult = await compile(source, language, config);
         lastKey = lastResult.module ? key : null;
         return lastResult;
     } finally {
@@ -204,13 +225,14 @@ function enqueue(task) {
 self.onmessage = ({ data }) => enqueue(async () => {
     const { jobId, source } = data;
     const language = LANGUAGES[data.language] ? data.language : DEFAULT_LANGUAGE;
+    const config = normalizeConfig(data.config);
     try {
-        const { log, module } = await compileCached(source, language);
+        const { log, module } = await compileCached(source, language, config);
         if (!module) {
             self.postMessage({ jobId, type: 'compile-error', output: log || 'コンパイルに失敗しました。' });
             return;
         }
-        self.postMessage({ jobId, type: 'compiled', module, compileOutput: log });
+        self.postMessage({ jobId, type: 'compiled', module, compileOutput: log, config });
     } catch (err) {
         self.postMessage({ jobId, type: 'error', output: String(err?.stack || err) });
     }

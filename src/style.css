@@ -68,6 +68,23 @@ h2 {
     flex-wrap: wrap;
     padding: 8px 0;
 }
+.config {
+    align-self: center;
+    font-size: 13px;
+}
+.config[open] {
+    flex-basis: 100%;
+}
+.config summary {
+    cursor: pointer;
+    color: #555;
+}
+.configbody {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+}
 .status {
     padding: 8px;
     color: #555;
@@ -87,7 +104,7 @@ input[type="number"] {
 }
 .board {
     display: grid;
-    grid-template-columns: repeat(10, minmax(22px, 1fr));
+    grid-template-columns: repeat(var(--yoko, 10), minmax(22px, 1fr));
 }
 .cell {
     aspect-ratio: 1;

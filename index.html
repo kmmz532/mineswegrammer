@@ -9,12 +9,13 @@
         <h1>Mine Swegrammer</h1>
         <main>
             <section class="card">
-                <h2>panelopen() の C/C++コード</h2>
-                <div id="source" aria-label="C/C++コード"></div>
+                <h2>panelopen() のコード</h2>
+                <div id="source" aria-label="コード"></div>
                 <div class="actions">
                     <select id="language" aria-label="言語">
                         <option value="c">C (gnu17)</option>
                         <option value="cpp">C++ (c++17)</option>
+                        <option value="go">Go (Yaegi)</option>
                     </select>
                     <label>回数 <input id="games" type="number" min="1" max="10000" value="1" /></label>
                     <select id="speed" aria-label="表示速度">
@@ -26,6 +27,14 @@
                         <option value="1000">1秒間隔</option>
                     </select>
                     <button id="run">実行</button>
+                    <details class="config">
+                        <summary>詳細設定</summary>
+                        <div class="configbody">
+                            <label>縦 <input id="tate" type="number" min="2" max="30" value="10" /></label>
+                            <label>横 <input id="yoko" type="number" min="2" max="30" value="10" /></label>
+                            <label>爆弾 <input id="numb" type="number" min="1" max="899" value="5" /></label>
+                        </div>
+                    </details>
                 </div>
             </section>
             <div id="splitter" class="splitter" role="separator" aria-orientation="vertical" tabindex="0"></div>
