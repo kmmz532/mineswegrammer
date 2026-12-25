@@ -10,9 +10,10 @@ import { indentUnit } from '@codemirror/language';
 import { cpp } from '@codemirror/lang-cpp';
 import { go } from '@codemirror/lang-go';
 import goRunnerUrl from './generated/go-runner.wasm?url';
+import { normalizeGames } from './game-config.js';
 
 const TIMEOUT_MS = 5 * 60 * 1000; // 5分間
-const MAX_GAMES = 99999999;
+
 /* C と C++ は同じコードを共有し、Go は別に保存する */
 const SOURCE_KEYS = { c: 'mineswegrammer:source', go: 'mineswegrammer:source:go' };
 /* go/main.go がコードの読み込みエラー時に返す終了コード */
@@ -224,9 +225,9 @@ function stop() {
 const formatSeconds = ms => `${(ms / 1000).toFixed(2)}秒`;
 
 function readGames() {
-    const games = Math.trunc(Number($('games').value));
-    if (!Number.isFinite(games) || games < 1) return 1;
-    return Math.min(games, MAX_GAMES);
+    const games = normalizeGames($('games').value);
+    $('games').value = games;
+    return games;
 }
 
 function run() {
